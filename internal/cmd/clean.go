@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,23 +12,20 @@ import (
 // data in. Execute removes it on the way out.
 var cleanDir string
 
-// startClean points every place Crush keeps its own config and data at a
-// fresh scratch directory and turns on clean mode, so nothing the user has
-// set up is read: no config, plugins, skills, context files, custom
-// commands, or saved sessions. Provider logins are the exception, so a clean
-// start stays signed in. The settings live in the environment so a Crush the
-// agent runs starts clean too.
+// startClean points every place Crush keeps config and data at a fresh scratch
+// directory and turns on clean mode, so project and user settings are ignored.
+// Saved provider API keys are copied into the scratch data; OAuth credentials
+// are excluded.
 func startClean() error {
 	dir, err := os.MkdirTemp("", "crush-clean-*")
 	if err != nil {
 		return fmt.Errorf("failed to create a scratch directory for --clean: %w", err)
 	}
 	cleanDir = dir
-	// Stay signed in: copy just the saved provider logins over, with the
-	// definitions of providers a plugin adds, before the global paths move
-	// to the scratch directory.
-	if err := config.CopyLogins(context.Background(), config.GlobalConfigData(), filepath.Join(dir, "data", "crush.json")); err != nil {
-		return fmt.Errorf("failed to carry provider logins into --clean: %w", err)
+	// Copy saved provider API keys into the scratch data before the global
+	// paths move there. Model-provider OAuth credentials are not carried over.
+	if err := config.CopyAPIKeys(config.GlobalConfigData(), filepath.Join(dir, "data", "crush.json")); err != nil {
+		return fmt.Errorf("failed to carry provider API keys into --clean: %w", err)
 	}
 	for key, value := range map[string]string{
 		"CRUSH_CLEAN":         "true",

@@ -1,112 +1,36 @@
 ---
 title: Local Models
-summary: Discover and run models from Ollama, llama.cpp, LM Studio, LiteLLM, and other local providers.
-description: Configure local providers for automatic model discovery, or declare models manually and override discovered fields while preserving your custom settings.
-tags: Local Models, llamacpp, omlx, lmstudio, litellm, ollama
+summary: Connect a local model server with an explicitly configured model list.
+description: Configure a local API endpoint and declare the models it serves.
+tags: Local Models, llamacpp, lmstudio, ollama
 ---
 
-Crush can auto-discovers models from local providers. Add a custom provider
-with `type` set to `llamacpp`, `omlx`, `lmstudio`, `litellm`, or `ollama`
-and leave out the models list. Crush will populate the model list
-automatically.
+Local endpoints use the same explicit provider configuration as remote APIs. Crush does not query `/models` or any other endpoint to populate the model list.
 
-<code-group>
+For an OpenAI-compatible server such as Ollama or llama.cpp, configure its URL and list each model ID:
 
-```bash title="crushrc"
-# Piece of cake.
-provider add ollama \
-  --name Ollama \
-  --type ollama \
-  --base-url "http://localhost:11434/v1/"
-```
-
-```json title="crush.json"
+```json
 {
   "providers": {
-    "ollama": {
-      "name": "Ollama",
-      "type": "ollama",
-      "base_url": "http://localhost:11434/v1/"
-    }
-  }
-}
-```
-
-</code-group>
-
-For llama.cpp (`llama-server`), point at the server's base URL:
-
-<code-group>
-
-```bash title="crushrc"
-provider add llamacpp \
-  --name "llama.cpp" \
-  --type llamacpp \
-  --base-url "http://localhost:2222"
-```
-
-```json title="crush.json"
-{
-  "providers": {
-    "llamacpp": {
-      "name": "llama.cpp",
-      "type": "llamacpp",
-      "base_url": "http://localhost:2222"
-    }
-  }
-}
-```
-
-</code-group>
-
-#### Manual Model Configuration
-
-You can still list models explicitly. User-defined models always take
-precedence over discovered ones, and any fields you set won't be overwritten
-by auto-discovery. Auto discovery will run if the model list is empty for any
-`openai-compat` provider or if you pass `"discover_models": true` it will merge
-the found models with your hand configured ones.
-
-<code-group>
-
-```bash title="crushrc"
-# crushrc
-provider add ollama \
-  --name Ollama \
-  --type ollama \
-  --base-url "http://localhost:11434/v1/" \
-  --discover-models true
-
-model add ollama/qwen3:30b \
-  --name "Qwen 3 30B" \
-  --context-window 256000 \
-  --default-max-tokens 20000
-```
-
-```json title="crush.json"
-{
-  "providers": {
-    "ollama": {
-      "name": "Ollama",
-      "type": "ollama",
-      "base_url": "http://localhost:11434/v1/",
-      "discover_models": true,
+    "local": {
+      "type": "completions",
+      "base_url": "http://localhost:11434/v1",
+      "api_key": "local",
       "models": [
         {
-          "id": "qwen3:30b",
-          "name": "Qwen 3 30B",
-          "context_window": 256000,
-          "default_max_tokens": 20000
+          "id": "qwen3:8b",
+          "name": "Qwen 3 8B",
+          "context_window": 32768,
+          "default_max_tokens": 8192
         }
       ]
     }
+  },
+  "models": {
+    "large": { "provider": "local", "model": "qwen3:8b" },
+    "small": { "provider": "local", "model": "qwen3:8b" }
   }
 }
 ```
 
-</code-group>
-
-The `--discover-models true` flag merges discovered models with the one above;
-your explicit model fields win on conflicts. `--discover-models false` turns
-discovery off.
-
+Change `base_url` to the local server's address and add one entry in `models` for every model you want to use. Set `api_key` to the value required by that server.

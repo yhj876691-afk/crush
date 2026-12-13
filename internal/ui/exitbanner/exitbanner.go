@@ -2,15 +2,12 @@
 package exitbanner
 
 import (
-	"math/rand/v2"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/session"
-	"github.com/charmbracelet/crush/internal/ui/logo"
 	"github.com/charmbracelet/crush/internal/ui/styles"
-	"github.com/charmbracelet/crush/internal/version"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -42,28 +39,12 @@ func Render(t *styles.Styles, banner config.ExitBanner, sess *session.Session, w
 		style := lipgloss.NewStyle().Padding(1, 3)
 		contentWidth := width - style.GetHorizontalFrameSize()
 
-		sections := []string{logoSection(t, contentWidth)}
+		sections := []string{t.ExitBanner.Text.Width(contentWidth).Render("Thanks for using Crush!")}
 		if hasSession {
 			sections = append(sections, sessionResumeLines(t, sess, contentWidth))
 		}
 		return style.Render(strings.Join(sections, "\n\n"))
 	}
-}
-
-// logoSection returns the ASCII art logo followed by the parting message.
-func logoSection(t *styles.Styles, contentWidth int) string {
-	crushLogo := logo.Render(t.Logo.GradCanvas, version.Version, true, logo.Opts{
-		FieldColor:   t.Logo.FieldColor,
-		TitleColorA:  t.Logo.TitleColorA,
-		TitleColorB:  t.Logo.TitleColorB,
-		CharmColor:   t.Logo.CharmColor,
-		VersionColor: t.Logo.VersionColor,
-		Hyper:        false,
-	})
-	// Wrap the greeting and the message together: wrapping only the message
-	// leaves the greeting's own width unaccounted for and overflows the frame.
-	return crushLogo + "\n" +
-		t.ExitBanner.Text.Width(contentWidth).Render("Thanks for using Crush! "+randomExitMessage())
 }
 
 // sessionResumeLines returns the "Session  <title>\nContinue crush -s <hash>"
@@ -81,32 +62,4 @@ func sessionResumeLines(t *styles.Styles, sess *session.Session, contentWidth in
 	sessionLine := t.ExitBanner.Label.Render("Session  ") + t.ExitBanner.Text.Render(title)
 	continueLine := t.ExitBanner.Label.Render("Continue ") + t.ExitBanner.Text.Render("crush -s "+hash)
 	return sessionLine + "\n" + continueLine
-}
-
-// randomExitMessage returns a random exit message.
-func randomExitMessage() string {
-	messages := []string{
-		"",
-		"See ya later.",
-		"You look great.",
-		"Have a gorgeous time.",
-		"Get some rest.",
-		"Come back soon.",
-		"You worked handsomely.",
-		"Time for a snack.",
-		"Who’s hungry?",
-		"That was fun.",
-		"See you at breakfast?",
-		"Time for a nap.",
-		"Who wants some spaghetti?",
-		"Take care of yourself.",
-		"Remember to hydrate.",
-		"Time for a swim?",
-		"You’re quite glamorous, you know.",
-		"Nice work.",
-		"You’re a sensation.",
-		"Where’s my eyeliner?",
-		"It’s tea time.",
-	}
-	return messages[rand.IntN(len(messages))]
 }

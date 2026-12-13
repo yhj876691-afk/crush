@@ -41,7 +41,9 @@ earlier or pulled in via `source`.
 # Includes and secrets are just Bash.
 source ~/.config/crush/shared.sh
 
-provider add anthropic --api-key "$ANTHROPIC_API_KEY"
+provider add anthropic --type messages --base-url https://api.anthropic.com --api-key "$ANTHROPIC_API_KEY"
+model add anthropic/claude-sonnet-4-20250514 --context-window 200000
+model add anthropic/claude-haiku-4-20250514 --context-window 200000
 
 model large anthropic/claude-sonnet-4-20250514 --max-tokens 16384
 model small anthropic/claude-haiku-4-20250514
@@ -75,45 +77,18 @@ provider remove <id>         # alias: rm — removes the provider and its models
 Flags: `--name`, `--type` (`completions`, `responses`, `messages`, or a local
 type like `ollama`, `lmstudio`, `llamacpp`; legacy values `openai`, `openai-compat`,
 `anthropic` are migrated automatically), `--api-key`, `--base-url`,
-`--disable BOOL`, `--flat-rate BOOL`, `--discover-models BOOL`,
-`--system-prompt-prefix TEXT`, `--extra-header KEY VALUE` (repeatable),
-`--extra-body JSON`, `--provider-options JSON`, `--aws-auth-refresh CMD`
-(Bedrock only: command run when AWS credentials expire),
-`--session-affinity-header NAME` (one more header carrying the session hash,
-e.g. `x-litellm-session-id` for LiteLLM session affinity).
+`--disable BOOL`, `--flat-rate BOOL`, `--system-prompt-prefix TEXT`,
+`--extra-header KEY VALUE` (repeatable), `--extra-body JSON`,
+`--provider-options JSON`, `--aws-auth-refresh CMD` (Bedrock only: command run
+when AWS credentials expire), and `--session-affinity-header NAME`.
 
-OAuth sign-in flags — any of them marks the provider as one `crush login
-<id>` can authenticate. `--oauth-issuer` plus `--oauth-client-id` are enough
-for a server that publishes RFC 8414 metadata; the rest tune the flow:
-`--oauth-flow auto|browser|device`, `--oauth-scope S` (repeatable),
-`--oauth-refresh-scope S` (repeatable; the scopes a refresh names when
-they differ from what sign-in requests),
-`--oauth-client-secret`, `--oauth-auth-url`, `--oauth-token-url`,
-`--oauth-device-url`, `--oauth-redirect-uri`, `--oauth-callback-port N`,
-`--oauth-param KEY VALUE` (repeatable), `--oauth-secret-basic BOOL`,
-`--oauth-kind oauth|api_key`, `--oauth-token-header KEY VALUE` (repeatable,
-headers the token endpoint needs), `--oauth-token-encoding
-form|json` (json also sends the flow's state in the code exchange).
+Provider account sign-in, model discovery, remote catalogs, and quota reporting
+are disabled. Put every model ID in the provider's local `models` array or add
+it with `model add`.
 
 Gateway flags — `--gateway-request JQ` and `--gateway-response JQ` rewrite a
-provider's traffic in process, for a plan served by a gateway whose envelope,
-model naming, or stream framing differs from its SDK's. The request program
-gets `{method, url, headers, body, request_id, token}` and returns any of
-`{url, headers, drop_headers, body}`; the response program gets the reply (or
-`{event: true, data, final, …}` per stream event) and returns the replacement
-body, or an array of events for a stream. Both compile at load time.
-
-Quota flags — `--usage-url URL` declares the endpoint reporting the
-allowance left, which `crush usage` reads. Optional: `--usage-method`,
-`--usage-body`, `--usage-groups PATH`, `--usage-group-label`, `--usage-meters
-PATH` (default `buckets`; use `.` for one flat value), `--usage-label`,
-`--usage-remaining` (default `remainingFraction`), `--usage-reset`,
-`--usage-title`, `--usage-window`, and `--usage-model-group PREFIX GROUP`
-(repeatable, so a display shows the limits the current model draws from).
-Values up to 1 read as a share of the limit, larger as an amount. The header
-and sidebar show the current model's meters; `crush usage` lists them all.
-`--flat-rate true` stops per-token cost accumulation, which is the honest
-setting for a subscription.
+provider's traffic in process for APIs whose wire format differs from the SDK.
+Both compile at load time.
 
 ```bash
 provider add deepseek \
@@ -124,11 +99,11 @@ provider add deepseek \
 
 ```bash
 provider add example \
-  --type openai-compat \
+  --type completions \
   --base-url "https://api.example.com/v1" \
-  --oauth-issuer "https://auth.example.com" \
-  --oauth-client-id crush \
-  --oauth-scope openid
+  --api-key "${EXAMPLE_API_KEY:?set EXAMPLE_API_KEY}"
+
+model add example/model-a --name "Example Model" --context-window 128000
 ```
 
 ### plugins
@@ -243,10 +218,10 @@ option reset <list-key>    # clear a list option back to empty
 
 - **Boolean keys** (value optional, defaults `true`): `debug`, `debug-lsp`,
   `auto-lsp`, `progress`.
-- **Boolean keys phrased positively** (stored as the negated field): `metrics`,
-  `auto-summarize`, `provider-auto-update`,
-  `default-providers`, `subagents`. Example: `option metrics false` disables
-  metrics; `option subagents false` stops agents from starting subagents.
+- **Boolean keys phrased positively** (stored as the negated field):
+  `auto-summarize` and `subagents`. Example: `option subagents false` stops
+  agents from starting subagents. Legacy telemetry and provider-catalog
+  settings are ignored.
 - **String keys**: `data-directory`, `initialize-as`, `notifications`, `default-mode` (`normal`, `yolo`, `sysadmin`, or `plan`: the mode Crush starts in).
 - **Auto-summarize threshold**: `option auto-summarize-threshold N` (1-99)
   summarizes the conversation once N% of the model's context window is used.
@@ -297,8 +272,8 @@ option reset <list-key>    # clear a list option back to empty
 option progress false
 option skill-path ./skills
 option disable-skill crush-config
-option attribution-trailer-style assisted-by
-option attribution-generated-with true
+option attribution-trailer-style none
+option attribution-generated-with false
 option ui compact true
 option ui diff unified
 option ui exit-banner compact
@@ -446,7 +421,7 @@ user-invocable: true
 
 ```json
 {
-  "$schema": "https://charm.land/crush.json",
+  "$schema": "https://raw.githubusercontent.com/yhj876691-afk/crush/main/schema.json",
   "models": {},
   "providers": {},
   "mcp": {},
@@ -472,8 +447,7 @@ The `$schema` property enables IDE autocomplete but is optional.
 | `permissions allow view ls`          | `permissions.allowed_tools = ["view","ls"]`            |
 | `permissions deny bash`              | `options.disabled_tools = ["bash"]`                    |
 | `option skill-path ./skills`         | `options.skills_paths = ["./skills"]`                  |
-| `option metrics false`               | `options.disable_metrics = true`                       |
-| `option request-timeout 300`          | `options.request_timeout = 300`                        |
+| `option request-timeout 300`         | `options.request_timeout = 300`                        |
 | `option max-background-jobs 200`     | `options.max_background_jobs = 200`                    |
 | `export AWS_PROFILE=work`            | `env.AWS_PROFILE = "work"`                             |
 | `option prompt coder ./coder.md.tpl` | `options.prompts.coder = "./coder.md.tpl"`             |

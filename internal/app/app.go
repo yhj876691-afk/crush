@@ -11,7 +11,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,7 +24,6 @@ import (
 	"github.com/charmbracelet/crush/internal/clipboard"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/db"
-	"github.com/charmbracelet/crush/internal/event"
 	"github.com/charmbracelet/crush/internal/filetracker"
 	"github.com/charmbracelet/crush/internal/format"
 	"github.com/charmbracelet/crush/internal/herdr"
@@ -59,10 +57,6 @@ type UpdateAvailableMsg struct {
 	LatestVersion  string
 	IsDevelopment  bool
 }
-
-// CatalogsRefreshedMsg is sent when a provider catalog fetched after
-// startup changed the known models.
-type CatalogsRefreshedMsg struct{}
 
 type App struct {
 	Sessions    session.Service
@@ -280,9 +274,7 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore, skillsMgr
 		func(ctx context.Context) error { return mcp.Close(ctx) },
 	)
 
-	// TODO: remove the concept of agent config, most likely. A provider
-	// that is configured but waiting on a sign-in has no credential to
-	// build a client with, so the agent starts once the sign-in lands.
+	// The agent is ready once a configured model is selected.
 	if !cfg.IsConfigured() || !cfg.HasUsableSelection() {
 		slog.Warn("No agent configuration found")
 		return app
@@ -296,22 +288,6 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore, skillsMgr
 	go app.LSPManager.TrackConfigured(ctx)
 
 	return app
-}
-
-// refreshCatalogs updates cached catalogs; taking coordinator avoids racing InitCoderAgent.
-func (app *App) refreshCatalogs(ctx context.Context, coordinator agent.Coordinator) {
-	defer log.RecoverPanic("app.refreshCatalogs", nil)
-	reloaded, err := app.config.RefreshCatalogs(ctx)
-	if err != nil {
-		slog.Warn("Failed to apply refreshed provider catalogs", "error", err)
-	}
-	if !reloaded {
-		return
-	}
-	if err := coordinator.UpdateModels(ctx); err != nil {
-		slog.Warn("Failed to update agent models after discovery", "error", err)
-	}
-	app.SendEvent(CatalogsRefreshedMsg{})
 }
 
 // Config returns the pure-data configuration.
@@ -601,7 +577,7 @@ func (app *App) GetDefaultSmallModel(providerID string) config.SelectedModel {
 	largeModelCfg := cfg.Models[config.SelectedModelTypeLarge]
 
 	// Find the provider in the known providers list to get its default small model.
-	knownProviders, _ := config.Providers(cfg)
+	knownProviders := cfg.ConfiguredProviders()
 	var knownProvider *catwalk.Provider
 	for _, p := range knownProviders {
 		if string(p.ID) == providerID {
@@ -623,33 +599,6 @@ func (app *App) GetDefaultSmallModel(providerID string) config.SelectedModel {
 		return largeModelCfg
 	}
 
-	// A subscription-authenticated provider only serves the models its
-	// subscription grants, so the default small model must come from that
-	// catalog as well. This applies to ChatGPT-authenticated OpenAI and
-	// Grok-authenticated xAI alike.
-	if largeModelCfg.Provider == providerID {
-		var pick func(config.ProviderConfig) *catwalk.Model
-		switch providerID {
-		case string(catwalk.InferenceProviderOpenAI):
-			pick = chatGPTSmallModel
-		case string(catwalk.InferenceProviderXAI):
-			pick = grokSmallModel
-		}
-		if pick != nil {
-			if pc, ok := cfg.Providers.Get(providerID); ok && pc.OAuthToken != nil {
-				if small := pick(pc); small != nil {
-					return config.SelectedModel{
-						Provider:        providerID,
-						Model:           small.ID,
-						MaxTokens:       small.DefaultMaxTokens,
-						ReasoningEffort: small.Reasoning.DefaultEffortLevel,
-					}
-				}
-				return largeModelCfg
-			}
-		}
-	}
-
 	slog.Info("Using provider default small model", "provider", providerID, "model", defaultSmallModelID)
 	return config.SelectedModel{
 		Provider:        providerID,
@@ -657,40 +606,6 @@ func (app *App) GetDefaultSmallModel(providerID string) config.SelectedModel {
 		MaxTokens:       model.DefaultMaxTokens,
 		ReasoningEffort: model.Reasoning.DefaultEffortLevel,
 	}
-}
-
-// chatGPTSmallModel picks a lightweight model from the ChatGPT catalog,
-// preferring a "mini" variant and falling back to the last entry (the
-// catalog lists heavier models first). Returns nil when the catalog is
-// empty.
-func chatGPTSmallModel(pc config.ProviderConfig) *catwalk.Model {
-	for i := range pc.ChatGPTModels {
-		if strings.Contains(pc.ChatGPTModels[i].ID, "mini") {
-			return &pc.ChatGPTModels[i]
-		}
-	}
-	if len(pc.ChatGPTModels) > 0 {
-		return &pc.ChatGPTModels[len(pc.ChatGPTModels)-1]
-	}
-	return nil
-}
-
-// grokSmallModel picks a lightweight model from the Grok catalog,
-// preferring a "fast" or "mini" variant and falling back to the last
-// entry (the catalog lists heavier models first). Returns nil when the
-// catalog is empty.
-func grokSmallModel(pc config.ProviderConfig) *catwalk.Model {
-	for _, marker := range []string{"fast", "mini"} {
-		for i := range pc.GrokModels {
-			if strings.Contains(pc.GrokModels[i].ID, marker) {
-				return &pc.GrokModels[i]
-			}
-		}
-	}
-	if len(pc.GrokModels) > 0 {
-		return &pc.GrokModels[len(pc.GrokModels)-1]
-	}
-	return nil
 }
 
 func (app *App) setupEvents() {
@@ -927,7 +842,6 @@ func (app *App) initCoderAgent(ctx context.Context, interactive bool) error {
 	}
 	app.AgentCoordinator = coord
 	app.agentInteractive = interactive
-	go app.refreshCatalogs(app.globalCtx, coord)
 	return nil
 }
 
@@ -1022,11 +936,6 @@ func (app *App) Shutdown() {
 
 	// Now run remaining cleanup tasks in parallel.
 	var wg sync.WaitGroup
-
-	// Send exit event
-	wg.Go(func() {
-		event.AppExited()
-	})
 
 	// Kill the background shells this app started. The shell manager is
 	// shared by the whole process, and the server hosts one app per

@@ -26,7 +26,6 @@ import (
 	"github.com/charmbracelet/crush/internal/log"
 	"github.com/charmbracelet/crush/internal/lsp"
 	"github.com/charmbracelet/crush/internal/message"
-	"github.com/charmbracelet/crush/internal/oauth"
 	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/pinentry"
 	"github.com/charmbracelet/crush/internal/proto"
@@ -904,25 +903,6 @@ func (w *ClientWorkspace) SetConfigFields(scope config.Scope, fields map[string]
 
 func (w *ClientWorkspace) RemoveConfigField(scope config.Scope, key string) error {
 	err := w.client.RemoveConfigField(context.Background(), w.workspaceID(), scope, key)
-	if err == nil {
-		w.refreshWorkspace()
-	}
-	return err
-}
-
-func (w *ClientWorkspace) ImportCopilot() (*oauth.Token, bool) {
-	token, ok, err := w.client.ImportCopilot(context.Background(), w.workspaceID())
-	if err != nil {
-		return nil, false
-	}
-	if ok {
-		w.refreshWorkspace()
-	}
-	return token, ok
-}
-
-func (w *ClientWorkspace) RefreshOAuthToken(ctx context.Context, scope config.Scope, providerID string) error {
-	err := w.client.RefreshOAuthToken(ctx, w.workspaceID(), scope, providerID)
 	if err == nil {
 		w.refreshWorkspace()
 	}

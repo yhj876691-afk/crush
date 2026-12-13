@@ -9,6 +9,7 @@ import (
 
 // Map is a concurrent map implementation that provides thread-safe access.
 type Map[K comparable, V any] struct {
+	mapSchema[K, V]
 	inner map[K]V
 	mu    sync.RWMutex
 }
@@ -160,13 +161,11 @@ var (
 	_ json.Marshaler   = &Map[string, any]{}
 )
 
-// JSONSchemaAlias returns the underlying map type for JSON schema generation.
-// Value receiver is required because github.com/invopop/jsonschema checks
-// interface satisfaction on the non-pointer type after stripping pointers.
-func (Map[K, V]) JSONSchemaAlias() any { //nolint
-	m := map[K]V{}
-	return m
-}
+// The reflector checks the non-pointer type. Promote the method from an
+// empty type so the value receiver never copies the map's mutex.
+type mapSchema[K comparable, V any] struct{}
+
+func (mapSchema[K, V]) JSONSchemaAlias() any { return map[K]V{} }
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (m *Map[K, V]) UnmarshalJSON(data []byte) error {

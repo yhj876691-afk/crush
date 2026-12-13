@@ -10,8 +10,7 @@ Crush ships with a builtin skill for configuring itself. Most of the time
 you can just tell what you want it to configure and it will get the job done.
 </callout>
 
-Crush runs great with no configuration. That said, if you do need or want to
-customize Crush, you can, with a `crushrc`.
+Crush needs at least one user-configured provider and model before it can send a prompt. Configure them in `crush.json` or `crushrc`.
 
 A `crushrc` is just Bash with some Crush-specific builtins. It’s a lot like
 a `.bashrc`, just for your Crush. Because Crush has a native, built-in Bash
@@ -305,8 +304,7 @@ Detailed references live on their own pages:
 | `permissions` | [Commands](/configuration/commands#permissions) |
 | `option`      | [Options](/configuration/options)               |
 
-Plugins use the same builtins, plus a few of their own for signing in to
-providers and adding agent tools. See [Plugins](/plugins/index).
+Plugins use the same builtins, plus commands for adding agent tools. See [Plugins](/plugins/index).
 
 ## Composing configs
 
@@ -333,7 +331,7 @@ to Bash-based config.
 
 ```jsonc
 {
-    "$schema": "https://charm.land/crush.json",
+    "$schema": "https://raw.githubusercontent.com/yhj876691-afk/crush/main/schema.json",
     "providers": {
         "anthropic": { "api_key": "$ANTHROPIC_API_KEY" },
     },
@@ -347,7 +345,7 @@ to Bash-based config.
 }
 ```
 
-For a full reference, See the [JSON schema](https://github.com/charmbracelet/crush/blob/main/schema.json).
+For a full reference, See the [JSON schema](https://github.com/yhj876691-afk/crush/blob/main/schema.json).
 
 In JSON, only selected string fields (API keys, URLs, MCP/LSP commands and args,
 headers) are shell-expanded at load time. In `crushrc` there's no such list —

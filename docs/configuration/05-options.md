@@ -31,13 +31,11 @@ Boolean Keys:
                                  (default true)
   cache-warming                  keep the prompt cache warm during long tool
                                  runs (default false)
-  metrics                        send anonymous usage metrics
+  default-providers              legacy option; providers are always user-configured
   auto-summarize                 automatically summarize long conversations
-  provider-auto-update           update the provider catalog automatically
-  default-providers              include built-in providers
   subagents                      let agents start subagents (agent,
                                  agent_dispatch, agentic_fetch)
-  attribution-generated-with     add the Generated with Crush line
+  attribution-generated-with     optionally add an attribution line (default false)
 
 String Keys:
   data-directory string            directory for project data and state
@@ -109,8 +107,8 @@ A few details worth knowing:
 - `subagents false` removes the tools agents use to start and manage other
   agents (`agent`, `agent_dispatch`, `agent_send`, `agent_status`,
   `agent_stop`, and `agentic_fetch`).
-- `default-providers false` ignores every built-in provider, so each provider
-  must be fully defined in your config, with its base URL, models, and API key.
+- `default-providers` is retained for config compatibility. This build always
+  uses user-declared providers and does not load a built-in provider catalog.
 - `data-directory` is resolved against the working directory when it's
   relative. By default Crush uses the closest existing `.crush` directory up to
   the root of the Git repository, or creates one in the working directory.
@@ -128,8 +126,7 @@ A few details worth knowing:
 ## In crush.json
 
 Option keys are kebab-case in `crushrc` and snake_case under `options` in
-`crush.json`. Keys phrased positively in `crushrc` are stored negated in JSON:
-`option metrics false` is `"disable_metrics": true`.
+`crush.json`. Keys phrased positively in `crushrc` are stored negated in JSON. Legacy telemetry and provider-catalog settings are ignored.
 
 | crushrc                              | crush.json                                  |
 | ------------------------------------ | ------------------------------------------- |
@@ -140,14 +137,12 @@ Option keys are kebab-case in `crushrc` and snake_case under `options` in
 | `option pinentry-integrated`         | `options.pinentry_integrated`               |
 | `option save-plans`                 | `options.save_plans`                        |
 | `option cache-warming`               | `options.cache_warming`                     |
-| `option metrics false`               | `options.disable_metrics: true`             |
 | `option auto-summarize false`        | `options.disable_auto_summarize: true`      |
-| `option provider-auto-update false`  | `options.disable_provider_auto_update: true` |
-| `option default-providers false`     | `options.disable_default_providers: true`   |
+| `option default-providers`        | legacy option; ignored, providers are always user-configured |
 | `option subagents false`             | `options.disable_subagents: true`           |
-| `option attribution-generated-with`  | `options.attribution.generated_with`        |
-| `option attribution-trailer-style`   | `options.attribution.trailer_style`         |
-| `option data-directory`              | `options.data_directory`                    |
+| `option attribution-generated-with` | `options.attribution.generated_with`        |
+| `option attribution-trailer-style` | `options.attribution.trailer_style`         |
+| `option data-directory`             | `options.data_directory`                    |
 | `option initialize-as`               | `options.initialize_as`                     |
 | `option notifications`               | `options.notifications`                     |
 | `option coreutils`                   | `options.coreutils`                         |

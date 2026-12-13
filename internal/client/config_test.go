@@ -49,26 +49,12 @@ func TestSetProviderAPIKeyStringSendsKind(t *testing.T) {
 	require.Equal(t, "sk-xyz", decoded)
 }
 
-func TestSetProviderAPIKeyOAuthSendsKind(t *testing.T) {
+func TestSetProviderAPIKeyRejectsOAuthLocally(t *testing.T) {
 	t.Parallel()
 
-	var got proto.ConfigProviderKeyRequest
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
-		require.NoError(t, json.Unmarshal(body, &got))
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	tok := &oauth.Token{AccessToken: "a", RefreshToken: "r", ExpiresIn: 60, ExpiresAt: 1234567890}
-	c := captureClient(t, srv)
-	require.NoError(t, c.SetProviderAPIKey(context.Background(), "ws1", config.ScopeGlobal, "hyper", tok))
-
-	require.Equal(t, proto.APIKeyKindOAuth, got.Kind)
-	decoded, err := got.DecodeAPIKey()
-	require.NoError(t, err)
-	require.Equal(t, tok, decoded.(*oauth.Token))
+	c := &Client{}
+	tok := &oauth.Token{AccessToken: "a"}
+	require.Error(t, c.SetProviderAPIKey(context.Background(), "ws1", config.ScopeGlobal, "hyper", tok))
 }
 
 func TestSetProviderAPIKeyUnsupportedTypeFailsLocally(t *testing.T) {

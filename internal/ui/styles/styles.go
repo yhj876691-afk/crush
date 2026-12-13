@@ -20,11 +20,10 @@ import (
 )
 
 const (
-	CheckIcon       string = "✓"
-	SpinnerIcon     string = "⋯"
-	LoadingIcon     string = "⟳"
-	ModelIcon       string = "◇"
-	HypercreditIcon string = "◆"
+	CheckIcon   string = "✓"
+	SpinnerIcon string = "⋯"
+	LoadingIcon string = "⟳"
+	ModelIcon   string = "◇"
 
 	// GitBranchIcon is the Powerline branch glyph, shown only with Nerd Fonts.
 	GitBranchIcon string = "\ue0a0"
@@ -108,10 +107,8 @@ type Styles struct {
 
 	// Header
 	Header struct {
-		Charm             lipgloss.Style // Style for "Charm™" label
 		Diagonals         lipgloss.Style // Style for diagonal separators (╱)
 		Percentage        lipgloss.Style // Style for context percentage
-		HypercreditIcon   lipgloss.Style // Style for Hypercredit count (◆ N)
 		Keystroke         lipgloss.Style // Style for keystroke hints (e.g., "ctrl+d")
 		KeystrokeTip      lipgloss.Style // Style for keystroke action text (e.g., "open", "close")
 		WorkingDir        lipgloss.Style // Style for current working directory
@@ -242,20 +239,6 @@ type Styles struct {
 		Label lipgloss.Style // Session and Continue labels
 	}
 
-	// Logo
-	Logo struct {
-		FieldColor         color.Color
-		TitleColorA        color.Color
-		TitleColorB        color.Color
-		CharmColor         color.Color
-		VersionColor       color.Color
-		SmallCharm         lipgloss.Style // "Charm™" label in SmallRender
-		SmallDiagonals     lipgloss.Style // Diagonal line fill in SmallRender
-		GradCanvas         lipgloss.Style // Blank canvas for gradient painting
-		SmallGradFromColor color.Color    // Small "Crush" wordmark gradient start
-		SmallGradToColor   color.Color    // Small "Crush" wordmark gradient end
-	}
-
 	// Working indicator gradient (spinners/shimmers on assistant "thinking",
 	// tool-call pending, CLI generating, startup).
 	WorkingGradFromColor color.Color
@@ -303,8 +286,6 @@ type Styles struct {
 		TokenPercentage      lipgloss.Style // "42%" percent of context window
 		EstimatedUsagePrefix lipgloss.Style // "~" prefix for estimated usage
 		Cost                 lipgloss.Style // "$0.42" cost readout
-		HypercreditIcon      lipgloss.Style // Hypercredit icon (◆)
-		HypercreditText      lipgloss.Style // Remaining Hypercredits text
 	}
 
 	// Resource styles the LSP/MCP/skills sidebar lists: their heading,
@@ -384,7 +365,6 @@ type Styles struct {
 		AssistantInfoModel     lipgloss.Style
 		AssistantInfoProvider  lipgloss.Style
 		AssistantInfoDuration  lipgloss.Style
-		SubduedHypercreditIcon lipgloss.Style // Subdued ◆ for hypercredit figures within subdued text
 		AssistantCanceled      lipgloss.Style // Italic "Canceled" footer
 
 		// Channel message metadata line styles.
@@ -622,27 +602,12 @@ type Styles struct {
 			SysadminAccent color.Color
 		}
 
-		APIKey struct {
-			Spinner lipgloss.Style // Loading spinner while validating the key
-		}
-
-		// AuthMethod styles the OAuth-vs-API-key choice dialog.
-		AuthMethod struct {
-			Prompt      lipgloss.Style // "How would you like to authenticate?" question line
-			CardBlurred lipgloss.Style // Unselected choice card frame and label
-			CardFocused lipgloss.Style // Selected choice card frame and label
-		}
-
 		OAuth struct {
-			Spinner      lipgloss.Style // Loading spinner
-			Instructions lipgloss.Style // Emphasized instruction text
-			UserCode     lipgloss.Style // Prominent user code display
-			Success      lipgloss.Style // Positive status text (e.g. "Authentication successful!")
-			Link         lipgloss.Style // Underlined verification URL
-			Enter        lipgloss.Style // "enter" keyword highlight in instructions
-			ErrorText    lipgloss.Style // Error message when authentication fails
-			StatusText   lipgloss.Style // Narrative status text ("Initializing...", "Verifying...", etc.)
-			UserCodeBg   color.Color    // Background color of the centered user-code box
+			Spinner    lipgloss.Style // Loading spinner
+			Success    lipgloss.Style // Positive status text (e.g. "Authentication successful!")
+			Link       lipgloss.Style // Underlined verification URL
+			ErrorText  lipgloss.Style // Error message when authentication fails
+			StatusText lipgloss.Style // Narrative status text ("Initializing...", "Verifying...", etc.)
 		}
 
 		ImagePreview lipgloss.Style

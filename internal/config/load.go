@@ -18,10 +18,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"charm.land/catwalk/v3/pkg/catwalk"
-	"github.com/charmbracelet/crush/internal/agent/hyper"
 	"github.com/charmbracelet/crush/internal/csync"
 	"github.com/charmbracelet/crush/internal/discover"
 	"github.com/charmbracelet/crush/internal/env"
@@ -29,7 +27,6 @@ import (
 	"github.com/charmbracelet/crush/internal/fsext"
 	"github.com/charmbracelet/crush/internal/gateway"
 	"github.com/charmbracelet/crush/internal/home"
-	"github.com/charmbracelet/crush/internal/jq"
 	"github.com/charmbracelet/crush/internal/plugins"
 	"github.com/charmbracelet/crush/internal/shellconfig"
 	powernapConfig "github.com/charmbracelet/x/powernap/pkg/config"
@@ -37,8 +34,6 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
-
-const defaultCatwalkURL = "https://catwalk.charm.land"
 
 // legacyProviderTypes maps provider type values from the catwalk v2
 // schema onto the v3 endpoint types that describe the same API format, so
@@ -327,21 +322,9 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 		assignIfNil(&cfg.Options.TUI.Transparent, true)
 	}
 
-	// Only an empty list is fatal: stale providers beat none.
-	gens := currentProviderGens()
-	initSyncers(cfg)
-	hyperSyncer.SetFetch(store.hyperClient().Get)
-	providers, err := loadProviders(ctx, cfg)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr
-	}
-	if err != nil {
-		if len(providers) == 0 {
-			return nil, err
-		}
-		slog.Warn("Continuing with the previously known providers", "error", err)
-	}
-	store.knownProviders, store.providerGens = providers, gens
+	// This build uses only user-declared providers. Ignore legacy catalog options
+	// and never initialize embedded or remote provider catalogs.
+	cfg.Options.DisableDefaultProviders = true
 
 	env := env.New()
 	// Configure providers
@@ -349,8 +332,7 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 	store.resolver = valueResolver
 	store.configuredFromFile = configuredFromFiles(cfg)
 
-	// Hold writeMu during initial load to prevent configureProviders
-	// from triggering auto-reload via RemoveConfigField.
+	// Serialize initialization with persisted model selection updates.
 	store.writeMu.Lock()
 	defer store.writeMu.Unlock()
 
@@ -358,7 +340,7 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 	// like AWS_PROFILE are visible to the AWS SDK credential chain.
 	cfg.applyEnv(valueResolver)
 
-	if err := cfg.configureProviders(ctx, store, env, valueResolver, store.knownProviders); err != nil {
+	if err := cfg.configureProviders(ctx, store, env, valueResolver, nil); err != nil {
 		return nil, fmt.Errorf("failed to configure providers: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -367,25 +349,25 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 
 	if !cfg.IsConfigured() {
 		slog.Warn("No providers configured")
+		store.captureStalenessSnapshot(append(slices.Clone(configPaths), loadedPaths...))
 		return store, nil
 	}
 
-	resolved, err := resolveSelectedModels(cfg, store.knownProviders)
+	resolved, err := resolveSelectedModels(cfg, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure selected models: %w", err)
 	}
 	cfg.Models[SelectedModelTypeLarge] = resolved.Large
 	cfg.Models[SelectedModelTypeSmall] = resolved.Small
 
-	// A selection that resolved to nothing usable (signed out, catalog down)
-	// must not overwrite the user's saved choice.
+	// A selection that resolved to nothing usable must not overwrite the user's saved choice.
 	if cfg.HasUsableSelection() {
 		if err := store.persistFallbacks(resolved); err != nil {
 			return nil, err
 		}
 		store.SetupAgents()
 	} else {
-		slog.Warn("No signed-in provider yet, sign in to one of the configured providers")
+		slog.Warn("No configured model is selected")
 	}
 
 	// Capture initial staleness snapshot. Track every discovered config path,
@@ -457,249 +439,25 @@ func PushPopCrushEnv() func() {
 	return restore
 }
 
-func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env env.Env, resolver VariableResolver, knownProviders []catwalk.Provider) error {
-	knownProviderNames := make(map[string]bool)
+func (c *Config) configureProviders(ctx context.Context, _ *ConfigStore, env env.Env, resolver VariableResolver, _ []catwalk.Provider) error {
 	restore := PushPopCrushEnv()
 	defer restore()
 
-	// When disable_default_providers is enabled, skip all default/embedded
-	// providers entirely. Users must fully specify any providers they want.
-	// We skip to the custom provider validation loop which handles all
-	// user-configured providers uniformly.
-	if c.Options.DisableDefaultProviders {
-		knownProviders = nil
-	}
-
-	for _, p := range knownProviders {
-		knownProviderNames[string(p.ID)] = true
-		config, configExists := c.Providers.Get(string(p.ID))
-		// if the user configured a known provider we need to allow it to override a couple of parameters
-		if configExists {
-			if config.BaseURL != "" {
-				p.APIEndpoint = config.BaseURL
-			}
-			if config.APIKey != "" {
-				p.APIKey = config.APIKey
-			}
-			if len(config.Models) > 0 {
-				models := []catwalk.Model{}
-				seen := make(map[string]bool)
-
-				for _, model := range config.Models {
-					if seen[model.ID] {
-						continue
-					}
-					seen[model.ID] = true
-					if model.Name == "" {
-						model.Name = model.ID
-					}
-					models = append(models, model)
-				}
-				for _, model := range p.Models {
-					if seen[model.ID] {
-						continue
-					}
-					seen[model.ID] = true
-					if model.Name == "" {
-						model.Name = model.ID
-					}
-					models = append(models, model)
-				}
-
-				p.Models = models
-			}
-		}
-
-		headers := map[string]string{}
-		if len(p.DefaultHeaders) > 0 {
-			maps.Copy(headers, p.DefaultHeaders)
-		}
-		if len(config.ExtraHeaders) > 0 {
-			maps.Copy(headers, config.ExtraHeaders)
-		}
-		// Provider headers use the same error contract as MCP headers:
-		// a failing $(...) aborts the provider load with a clear
-		// message, and a header that resolves to the empty string
-		// (unset bare $VAR under lenient nounset, $(echo), or literal
-		// "") is dropped from the outgoing request.
-		for k, v := range headers {
-			resolved, err := resolver.ResolveValue(v)
-			if err != nil {
-				return fmt.Errorf("resolving provider %s header %q: %w", p.ID, k, err)
-			}
-			if resolved == "" {
-				delete(headers, k)
-				continue
-			}
-			headers[k] = resolved
-		}
-		// Start from user config so all user fields survive without
-		// explicit copying. Overlay catwalk identity/endpoint fields
-		// (already merged with user overrides above).
-		prepared := config
-		prepared.ID = string(p.ID)
-		prepared.Name = p.Name
-		prepared.BaseURL = p.APIEndpoint
-		prepared.APIKey = p.APIKey
-		prepared.APIKeyTemplate = p.APIKey // Store original template for re-resolution
-		prepared.Type = p.Type
-		prepared.Models = p.Models
-		prepared.ExtraHeaders = headers
-		affinityHeader, err := resolveSessionAffinityHeader(string(p.ID), config.SessionAffinityHeader, p.SessionAffinityHeader)
-		if err != nil {
-			return err
-		}
-		prepared.SessionAffinityHeader = affinityHeader
-		if prepared.ExtraParams == nil {
-			prepared.ExtraParams = make(map[string]string)
-		}
-
-		switch {
-		case p.ID == catwalk.InferenceProviderAnthropic && config.OAuthToken != nil:
-			// Claude Code subscription is not supported anymore. Remove to show onboarding.
-			// RemoveConfigField persists the deletion to disk. The in-memory
-			// state is kept consistent by the Providers.Del call below; any
-			// concurrent reload that races with this write will also see the
-			// removal because it re-reads from disk.
-			store.RemoveConfigField(ScopeGlobal, "providers.anthropic")
-			c.Providers.Del(string(p.ID))
-			continue
-		case p.ID == catwalk.InferenceProviderCopilot && config.OAuthToken != nil:
-			prepared.SetupGitHubCopilot()
-		}
-
-		switch p.ID {
-		// Handle specific providers that require additional configuration
-		case catwalk.InferenceProviderVertexAI:
-			var (
-				project  = env.Get("VERTEXAI_PROJECT")
-				location = env.Get("VERTEXAI_LOCATION")
-			)
-			if project == "" || location == "" {
-				if configExists {
-					slog.Warn("Skipping Vertex AI provider due to missing credentials")
-					c.Providers.Del(string(p.ID))
-				}
-				continue
-			}
-			prepared.ExtraParams["project"] = project
-			prepared.ExtraParams["location"] = location
-		case catwalk.InferenceProviderAzure:
-			endpoint, err := resolver.ResolveValue(p.APIEndpoint)
-			if err != nil || endpoint == "" {
-				if configExists {
-					slog.Warn("Skipping Azure provider due to missing API endpoint", "provider", p.ID, "error", err)
-					c.Providers.Del(string(p.ID))
-				}
-				continue
-			}
-			prepared.BaseURL = endpoint
-			prepared.ExtraParams["apiVersion"] = env.Get("AZURE_OPENAI_API_VERSION")
-		case catwalk.InferenceProviderBedrock, catwalk.InferenceProviderBedrockEurope:
-			if p.APIKey == "" && !hasAWSCredentials(env) {
-				if configExists {
-					slog.Warn("Skipping Bedrock provider due to missing AWS credentials")
-					c.Providers.Del(string(p.ID))
-				}
-				continue
-			}
-		case catwalk.InferenceProvider("hyper"):
-			if apiKey := env.Get("HYPER_API_KEY"); apiKey != "" {
-				prepared.APIKey = apiKey
-				prepared.APIKeyTemplate = apiKey
-			} else {
-				v, err := resolver.ResolveValue(p.APIKey)
-				if v == "" || err != nil {
-					if configExists {
-						slog.Warn("Skipping Hyper provider due to missing API key", "provider", p.ID)
-						c.Providers.Del(string(p.ID))
-					}
-					continue
-				}
-			}
-		default:
-			// An OAuth login is a credential too: providers signed in
-			// through OAuth (e.g. OpenAI with a ChatGPT account) are
-			// configured even when no API key is present.
-			if config.OAuthToken != nil {
-				break
-			}
-			// if the provider api or endpoint are missing we skip them
-			v, err := resolver.ResolveValue(p.APIKey)
-			if v == "" || err != nil {
-				if configExists {
-					slog.Warn("Skipping provider due to missing API key", "provider", p.ID)
-					c.Providers.Del(string(p.ID))
-				}
-				continue
-			}
-		}
-		if err := prepareGateway(string(p.ID), &prepared); err != nil {
-			return err
-		}
-		c.Providers.Set(string(p.ID), prepared)
-	}
-
-	// A declared catalog is discovery in its own right: the provider publishes
-	// a listing whose shape only the plugin understands. Its program is
-	// compiled before any fetching starts, so a jq typo is a load error naming
-	// the provider rather than a provider quietly left without models.
-	for id, pc := range c.Providers.Seq2() {
-		if pc.Catalog == nil {
-			continue
-		}
-		if !pc.Catalog.Usable() {
-			return fmt.Errorf("invalid catalog for provider %s: a catalog needs both a url and a program", id)
-		}
-		if _, err := jq.Compile(pc.Catalog.Program); err != nil {
-			return fmt.Errorf("invalid catalog for provider %s: %w", id, err)
-		}
-	}
-
-	// A provider with a declared catalog reads its models from there; the
-	// standard listing is OpenAI-shaped and would report ids alone, so
-	// discoveryJobs leaves these providers out.
-	type catalogResult struct {
-		models []catwalk.Model
-		err    error
-	}
-	catalogResults := make(map[string]catalogResult)
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	catalogCtx, catalogCancel := context.WithTimeout(ctx, 3*time.Second)
-	for id, pc := range c.Providers.Seq2() {
-		if knownProviderNames[id] || pc.Disable || pc.BaseURL == "" || pc.Catalog == nil {
-			continue
-		}
-		bearer := pc.APIKey
-		if pc.OAuthToken != nil && pc.OAuthToken.AccessToken != "" {
-			bearer = pc.OAuthToken.AccessToken
-		}
-		cfg := discover.CatalogConfig{
-			ID:       cmp.Or(pc.ID, id),
-			Spec:     pc.Catalog,
-			BaseURL:  pc.BaseURL,
-			Bearer:   bearer,
-			Headers:  pc.ExtraHeaders,
-			Existing: pc.Models,
-		}
-		wg.Go(func() {
-			models, err := discover.Catalog(catalogCtx, cfg, resolver)
-			mu.Lock()
-			catalogResults[id] = catalogResult{models: models, err: err}
-			mu.Unlock()
-		})
-	}
-	wg.Wait()
-	catalogCancel()
-
-	discovered := store.resolveDiscoveredModels(ctx, discoveryJobs(c, knownProviderNames), resolver)
-
-	// Validate the custom providers.
 	for id, providerConfig := range c.Providers.Seq2() {
-		if knownProviderNames[id] {
-			continue
+		if err := ctx.Err(); err != nil {
+			return err
 		}
+		// Ignore saved account credentials and cached model lists from older builds.
+		if token := providerConfig.OAuthToken; token != nil && providerConfig.APIKey == token.AccessToken {
+			providerConfig.APIKey = ""
+		}
+		providerConfig.OAuthToken = nil
+		providerConfig.Auth = nil
+		providerConfig.Usage = nil
+		providerConfig.ChatGPTModels = nil
+		providerConfig.GrokModels = nil
+		providerConfig.Catalog = nil
+		providerConfig.AutoDiscoverModels = nil
 
 		// Make sure the provider ID is set.
 		providerConfig.ID = id
@@ -709,7 +467,6 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 		// Default to OpenAI chat completions if not set.
 		providerConfig.Type = cmp.Or(providerConfig.Type, catwalk.TypeCompletions)
 		if !slices.Contains(catwalk.KnownProviderTypes(), providerConfig.Type) &&
-			providerConfig.Type != hyper.Name &&
 			!discover.IsKnownCustomProvider(string(providerConfig.Type)) {
 			slog.Warn("Skipping custom provider due to unsupported provider type", "provider", id)
 			c.Providers.Del(id)
@@ -721,59 +478,57 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 			c.Providers.Del(id)
 			continue
 		}
-		if providerConfig.UsesOAuth() && !providerConfig.Auth.Usable() {
-			slog.Warn(
-				"Skipping custom provider whose OAuth configuration names no authorization server",
-				"provider", id,
-				"hint", "set auth.issuer, or auth.token_url together with auth.authorize_url or auth.device_auth_url",
-			)
+		providerConfig.Models = slices.DeleteFunc(providerConfig.Models, func(m catwalk.Model) bool {
+			return strings.TrimSpace(m.ID) == ""
+		})
+		if strings.TrimSpace(id) == "" || len(providerConfig.Models) == 0 {
+			slog.Warn("Skipping provider without a provider ID or configured model IDs", "provider", id)
 			c.Providers.Del(id)
 			continue
 		}
+		for i := range providerConfig.Models {
+			model := &providerConfig.Models[i]
+			model.Name = cmp.Or(model.Name, model.ID)
+		}
+		providerConfig.APIKeyTemplate = providerConfig.APIKey
 		apiKey, err := resolver.ResolveValue(providerConfig.APIKey)
-		if (apiKey == "" || err != nil) && !providerConfig.UsesOAuth() {
+		if apiKey == "" || err != nil {
 			slog.Warn("Provider is missing API key, this might be OK for local providers", "provider", id)
 		}
 		baseURL, err := resolver.ResolveValue(providerConfig.BaseURL)
-		if baseURL == "" || err != nil {
+		nativeProvider := id == string(catwalk.InferenceProviderBedrock) ||
+			id == string(catwalk.InferenceProviderBedrockEurope) ||
+			id == string(catwalk.InferenceProviderVertexAI)
+		if err != nil || (baseURL == "" && !nativeProvider) {
 			slog.Warn("Skipping custom provider due to missing API endpoint", "provider", id, "error", err)
 			c.Providers.Del(id)
 			continue
 		}
 
-		if models, ok := discovered[id]; ok {
-			providerConfig.Models = mergeModels(providerConfig.Models, models)
+		if providerConfig.ExtraParams == nil {
+			providerConfig.ExtraParams = make(map[string]string)
 		}
-		if result, ok := catalogResults[id]; ok {
-			if result.err != nil {
-				// The provider is kept even with no models to show for it: a
-				// catalog is usually behind the credential, so a failure here
-				// is often "not signed in yet", and dropping the provider
-				// would drop the sign-in that would fix it. The branch below
-				// keeps an OAuth provider that has yet to list models.
-				slog.Warn("Model discovery failed", "provider", id, "error", result.err)
-			} else if len(result.models) > 0 {
-				providerConfig.Models = result.models
-				slog.Info("Discovered models for provider", "provider", id, "count", len(result.models))
-			}
-		}
-
-		if len(providerConfig.Models) == 0 {
-			if providerConfig.UsesOAuth() {
-				// An unsigned-in provider cannot list its models: the
-				// catalog is behind the credential. Keeping it is what
-				// makes the sign-in reachable, and the reload after a
-				// successful login discovers the models.
-				slog.Info("Keeping OAuth provider with no models until it is signed in", "provider", id)
-			} else {
-				slog.Warn("Skipping custom provider because the provider has no models", "provider", id)
+		switch id {
+		case string(catwalk.InferenceProviderBedrock), string(catwalk.InferenceProviderBedrockEurope):
+			if apiKey == "" && !hasAWSCredentials(env) {
+				slog.Warn("Skipping Bedrock provider due to missing AWS credentials", "provider", id)
 				c.Providers.Del(id)
 				continue
 			}
+		case string(catwalk.InferenceProviderVertexAI):
+			project, location := env.Get("VERTEXAI_PROJECT"), env.Get("VERTEXAI_LOCATION")
+			if project == "" || location == "" {
+				slog.Warn("Skipping Vertex AI provider due to missing credentials", "provider", id)
+				c.Providers.Del(id)
+				continue
+			}
+			providerConfig.ExtraParams["project"] = project
+			providerConfig.ExtraParams["location"] = location
+		case string(catwalk.InferenceProviderAzure):
+			providerConfig.ExtraParams["apiVersion"] = env.Get("AZURE_OPENAI_API_VERSION")
 		}
 
-		// Custom-provider headers share the MCP error contract; see
-		// the known-provider loop above.
+		// Resolve headers locally, dropping empty values.
 		for k, v := range providerConfig.ExtraHeaders {
 			resolved, err := resolver.ResolveValue(v)
 			if err != nil {
@@ -799,61 +554,12 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 		c.Providers.Set(id, providerConfig)
 	}
 
-	if c.Providers.Len() == 0 && c.Options.DisableDefaultProviders {
-		return fmt.Errorf("default providers are disabled and there are no custom providers are configured")
-	}
-
 	return nil
 }
 
-// prepareDeclaredSpecs expands OAuth and usage values and validates the gateway.
-func prepareDeclaredSpecs(id string, pc *ProviderConfig, resolver VariableResolver) error {
-	resolve := func(spec string, fields ...*string) error {
-		for _, field := range fields {
-			if *field == "" {
-				continue
-			}
-			value, err := resolver.ResolveValue(*field)
-			if err != nil {
-				return fmt.Errorf("resolving provider %s %s value: %w", id, spec, err)
-			}
-			*field = value
-		}
-		return nil
-	}
-
-	// Resolve OAuth references without requiring plugins to embed secrets.
-	if auth := pc.Auth; auth != nil {
-		if err := resolve("OAuth", &auth.Issuer, &auth.ClientID, &auth.ClientSecret,
-			&auth.AuthorizeURL, &auth.TokenURL, &auth.DeviceAuthURL, &auth.RedirectURI); err != nil {
-			return err
-		}
-		for _, values := range []map[string]string{auth.ExtraParams, auth.TokenHeaders} {
-			for k, v := range values {
-				resolved, err := resolver.ResolveValue(v)
-				if err != nil {
-					return fmt.Errorf("resolving provider %s OAuth value %q: %w", id, k, err)
-				}
-				values[k] = resolved
-			}
-		}
-	}
-
-	if err := prepareGateway(id, pc); err != nil {
-		return err
-	}
-
-	if usage := pc.Usage; usage != nil {
-		if err := resolve("usage", &usage.URL, &usage.Body); err != nil {
-			return err
-		}
-		if usage.URL == "" {
-			slog.Warn("Skipping provider usage report with no endpoint", "provider", id,
-				"hint", "set usage.url to the endpoint that reports remaining quota")
-			pc.Usage = nil
-		}
-	}
-	return nil
+// prepareDeclaredSpecs validates the request gateway adapter.
+func prepareDeclaredSpecs(id string, pc *ProviderConfig, _ VariableResolver) error {
+	return prepareGateway(id, pc)
 }
 
 // prepareGateway reports invalid jq at load time rather than during a request.
@@ -1006,8 +712,8 @@ func (c *Config) setDefaults(workingDir, dataDir string) {
 
 	if c.Options.Attribution == nil {
 		c.Options.Attribution = &Attribution{
-			TrailerStyle:  TrailerStyleAssistedBy,
-			GeneratedWith: true,
+			TrailerStyle:  TrailerStyleNone,
+			GeneratedWith: false,
 		}
 	} else if c.Options.Attribution.TrailerStyle == "" {
 		// Migrate deprecated co_authored_by or apply default
@@ -1018,7 +724,7 @@ func (c *Config) setDefaults(workingDir, dataDir string) {
 				c.Options.Attribution.TrailerStyle = TrailerStyleNone
 			}
 		} else {
-			c.Options.Attribution.TrailerStyle = TrailerStyleAssistedBy
+			c.Options.Attribution.TrailerStyle = TrailerStyleNone
 		}
 	}
 
@@ -1141,9 +847,7 @@ func (c *Config) defaultModelSelection(knownProviders []catwalk.Provider) (large
 
 	if len(enabledProviders) == 0 {
 		if c.Providers.Len() > 0 {
-			// Every provider declared either still needs a sign-in or could
-			// not load its catalog yet. Leave selection empty so Crush still
-			// starts and the user can sign in or retry.
+			// No enabled provider has a locally configured model list.
 			return largeModel, smallModel, nil
 		}
 		err = fmt.Errorf("no providers configured, please configure at least one provider")
@@ -1167,7 +871,7 @@ func (c *Config) defaultModelSelection(knownProviders []catwalk.Provider) (large
 }
 
 // resolvedModels holds the result of resolving user-configured model
-// selections against the provider catalog.
+// selections against the local provider configuration.
 type resolvedModels struct {
 	Large         SelectedModel
 	Small         SelectedModel
@@ -1176,8 +880,8 @@ type resolvedModels struct {
 }
 
 // resolveSelectedModels validates the user's configured model selections
-// against the provider catalog, falling back to defaults when a model ID is
-// invalid. It is pure resolution logic: it does not mutate the store or
+// against local provider configuration, falling back to defaults when a model
+// ID is invalid. It is pure resolution logic: it does not mutate the store or
 // touch disk. The caller assigns the results to c.Models and persists any
 // fallback corrections as appropriate.
 func resolveSelectedModels(cfg *Config, knownProviders []catwalk.Provider) (resolvedModels, error) {

@@ -224,9 +224,6 @@ type Model struct {
 	CatwalkCfg catwalk.Model
 	ModelCfg   config.SelectedModel
 	FlatRate   bool
-	// OAuth is true when the provider signs in by OAuth, so a rejected
-	// credential calls for a new sign-in rather than a config change.
-	OAuth bool
 	// ProviderName is the provider's display name, such as "GitHub Copilot".
 	ProviderName string
 	// SystemPromptPrefix is the provider's configured system prompt prefix.
@@ -1073,8 +1070,6 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 	}
 	history, files := a.preparePrompt(view, largeModel.CatwalkCfg.Capabilities.Vision, largeModel.CatwalkCfg.Capabilities.Audio, call.Attachments...)
 
-	startTime := time.Now()
-	a.eventPromptSent(call.SessionID, call.Model)
 	a.fireTurnHook(genCtx, call, hooks.Event{Name: hooks.EventTurnStart})
 
 	var stepMessages []fantasy.Message
@@ -1393,8 +1388,6 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 		},
 	})
 
-	a.eventPromptResponded(call.SessionID, call.Model, time.Since(startTime).Truncate(time.Second))
-
 	// Final writes use a context detached from the run: workspace shutdown
 	// cancels ctx before agent goroutines finish, and the turn's ending
 	// must still land.
@@ -1416,7 +1409,6 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 		slog.Info("Agent stream returned error",
 			"error", err.Error(),
 			"error_type", fmt.Sprintf("%T", err),
-			"oauth", largeModel.OAuth,
 			"is_cancel", isCancelErr)
 		// Fire once the turn's final state is written, whichever return
 		// below is taken, and outlive the cancelled run context.
@@ -1453,8 +1445,8 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 			// Checked before the provider branches so a deadline our own
 			// request timeout imposed is never reported as a provider error.
 			currentAssistant.AddFinish(message.FinishReasonError, "Request timed out", requestTimedOutErr.userMessage())
-		} else if largeModel.OAuth && errors.As(err, &providerErr) && providerErr.StatusCode == http.StatusUnauthorized {
-			currentAssistant.AddFinish(message.FinishReasonError, "Unauthorized", signInAgainMessage(largeModel))
+		} else if errors.As(err, &providerErr) && providerErr.StatusCode == http.StatusUnauthorized {
+			currentAssistant.AddFinish(message.FinishReasonError, "Unauthorized", providerAuthFailureMessage(largeModel))
 		} else if errors.As(err, &providerErr) {
 			if providerErr.Message == "The requested model is not supported." {
 				url := "https://github.com/settings/copilot/features"
@@ -2045,7 +2037,6 @@ func (a *sessionAgent) runSummarize(ctx context.Context, largeModel Model, sessi
 	a.hooks.Run(ctx, hooks.Event{Name: hooks.EventPostCompact, SessionID: sessionID, Trigger: trigger})
 
 	outcome = fmt.Sprintf("Compacted %d messages, kept %d verbatim", len(region), cut.Kept)
-	a.eventSessionCompacted(sessionID, len(region), cut.Kept)
 
 	// Memory decays when a checkpoint lands rather than on every turn: this is
 	// the moment that knows the window, and previewing must never mutate what
@@ -2151,7 +2142,6 @@ func (a *sessionAgent) ConfirmSummarize(ctx context.Context, sessionID string, p
 	a.clearPendingPreview(sessionID, preview.CheckpointID)
 
 	a.hooks.Run(ctx, hooks.Event{Name: hooks.EventPostCompact, SessionID: sessionID, Trigger: compactTriggerManual})
-	a.eventSessionCompacted(sessionID, preview.Replaced, preview.Kept)
 	a.decayMemory(ctx, sessionID, preview.CheckpointID, preview.DecayBudget)
 	slog.Info("Adopted a previewed checkpoint", "session_id", sessionID,
 		"replaced", preview.Replaced, "kept", preview.Kept)
@@ -3006,7 +2996,6 @@ func (a *sessionAgent) updateSessionUsage(model Model, session *session.Session,
 	cost := usageCost(model.CatwalkCfg.Pricing, usage)
 
 	if !estimated {
-		a.eventTokensUsed(session.ID, model, usage, cost)
 	}
 
 	if estimated {
@@ -3465,10 +3454,8 @@ func sanitizeToolInput(toolName, toolCallID, input string) (string, bool) {
 	return input, false
 }
 
-// signInAgainMessage tells the user how to replace a credential the provider
-// refused after a refresh.
-func signInAgainMessage(m Model) string {
+// providerAuthFailureMessage tells the user how to fix a rejected provider credential.
+func providerAuthFailureMessage(m Model) string {
 	name := cmp.Or(m.ProviderName, m.ModelCfg.Provider)
-	return fmt.Sprintf("Please sign in to %s again. You can also run \"crush login %s --force\".",
-		name, m.ModelCfg.Provider)
+	return fmt.Sprintf("Authentication failed for %s. Check the API key in crush.json or crushrc.", name)
 }

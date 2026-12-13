@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"sync"
 
-	"charm.land/catwalk/v3/pkg/catwalk"
 	"charm.land/fantasy"
 	"github.com/charmbracelet/crush/internal/config"
 )
@@ -36,25 +35,17 @@ type buildKey struct {
 	provider, model string
 	// thinking adds Anthropic's interleaved-thinking header to the client.
 	thinking bool
-	// subAgent marks requests agent-initiated, which Copilot bills apart.
-	subAgent bool
 }
 
-func (c *coordinator) buildKeyFor(sel config.SelectedModel, subAgent bool) buildKey {
-	return buildKey{
-		provider: sel.Provider,
-		model:    sel.Model,
-		thinking: c.isAnthropicThinking(sel),
-		subAgent: subAgent && sel.Provider == string(catwalk.InferenceProviderCopilot),
-	}
+func (c *coordinator) buildKeyFor(sel config.SelectedModel) buildKey {
+	return buildKey{provider: sel.Provider, model: sel.Model, thinking: c.isAnthropicThinking(sel)}
 }
 
 // sharedBuild is one provider client every user of its key shares. It
 // rebuilds lazily once the config is replaced or rebuildModels runs.
 type sharedBuild struct {
-	c        *coordinator
-	sel      config.SelectedModel
-	subAgent bool
+	c   *coordinator
+	sel config.SelectedModel
 
 	mu    sync.Mutex
 	model Model
@@ -72,7 +63,7 @@ func (b *sharedBuild) refresh() (Model, error) {
 	if b.model.Model != nil && b.cfg == cfg && b.gen == gen {
 		return b.model, nil
 	}
-	model, err := b.c.buildModelFromSelection(context.Background(), b.sel, b.subAgent)
+	model, err := b.c.buildModelFromSelection(context.Background(), b.sel)
 	if err != nil {
 		if b.model.Model != nil {
 			slog.Warn("Failed to refresh a model; keeping the previous build",
@@ -97,15 +88,15 @@ func (m Model) latest() fantasy.LanguageModel {
 
 // selectionModel serves a selection from its shared build. A selection that
 // fails its first build is not cached, so a later call tries afresh.
-func (c *coordinator) selectionModel(sel config.SelectedModel, subAgent bool) (Model, error) {
-	key := c.buildKeyFor(sel, subAgent)
+func (c *coordinator) selectionModel(sel config.SelectedModel, _ bool) (Model, error) {
+	key := c.buildKeyFor(sel)
 	c.buildsMu.Lock()
 	if c.builds == nil {
 		c.builds = make(map[buildKey]*sharedBuild)
 	}
 	entry, ok := c.builds[key]
 	if !ok {
-		entry = &sharedBuild{c: c, sel: sel, subAgent: subAgent}
+		entry = &sharedBuild{c: c, sel: sel}
 		c.builds[key] = entry
 	}
 	c.buildsMu.Unlock()

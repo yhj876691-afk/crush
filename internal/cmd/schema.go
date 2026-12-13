@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"charm.land/catwalk/v3/pkg/catwalk"
-	"github.com/charmbracelet/crush/internal/agent/hyper"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/discover"
 	"github.com/invopop/jsonschema"
@@ -20,6 +19,10 @@ var schemaCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		reflector := new(jsonschema.Reflector)
 		schema := reflector.Reflect(&config.Config{})
+		// A local model can be declared with just its API identifier.
+		if model := schema.Definitions["Model"]; model != nil {
+			model.Required = []string{"id"}
+		}
 		setProviderTypeEnum(schema)
 		bts, err := json.MarshalIndent(schema, "", "  ")
 		if err != nil {
@@ -33,9 +36,8 @@ var schemaCmd = &cobra.Command{
 // setProviderTypeEnum overwrites the provider `type` enum with the live set
 // of accepted values rather than a hand-maintained struct tag. The values
 // must match exactly what load.go validates against: the catwalk provider
-// types, the Charm Hyper type, and any locally-discovered providers that
-// self-register an enricher (e.g. ollama, omlx). Sourcing the enum here keeps
-// the published schema from drifting as provider types are added or renamed.
+// types and any locally-registered custom provider types. Sourcing the enum
+// here keeps the published schema aligned with accepted protocol formats.
 func setProviderTypeEnum(schema *jsonschema.Schema) {
 	def, ok := schema.Definitions["ProviderConfig"]
 	if !ok || def.Properties == nil {
@@ -50,7 +52,6 @@ func setProviderTypeEnum(schema *jsonschema.Schema) {
 	for _, t := range catwalk.KnownProviderTypes() {
 		types = append(types, string(t))
 	}
-	types = append(types, string(hyper.Name))
 	types = append(types, discover.RegisteredProviderTypes()...)
 
 	typeProp.Enum = make([]any, len(types))

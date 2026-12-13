@@ -216,7 +216,7 @@ func (m *MCPAuth) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	t := m.com.Styles
 	width, innerWidth := authWidths(t, area, authDialogMaxWidth)
 	help := renderDialogHelp(t, &m.help, m, innerWidth)
-	view, _ := authFrame(t, width, area.Dy(), m.title(), m.body(innerWidth), help, false)
+	view := authFrame(t, width, area.Dy(), m.title(), m.body(innerWidth), help)
 	DrawCenter(scr, area, view)
 	return nil
 }

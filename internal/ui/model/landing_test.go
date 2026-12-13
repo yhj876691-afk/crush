@@ -5,12 +5,42 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+	"charm.land/catwalk/v3/pkg/catwalk"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/csync"
+	"github.com/charmbracelet/crush/internal/ui/dialog"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 )
+
+type setupWorkspace struct{ *testWorkspace }
+
+func (setupWorkspace) KnownProviders() []catwalk.Provider { return nil }
+
+func TestModelSetupView(t *testing.T) {
+	t.Parallel()
+	u := newTestUI()
+	u.state = uiOnboarding
+	u.keyMap = DefaultKeyMap()
+	u.com.Workspace = setupWorkspace{&testWorkspace{cfg: &config.Config{Options: &config.Options{}}}}
+	u.layout.main = image.Rect(0, 0, 76, 16)
+	text := ansi.Strip(u.modelSetupView())
+	for _, want := range []string{"crushrc", "crush.json", "api_key", `"models"`, "restart"} {
+		require.Contains(t, text, want)
+	}
+	u.layout.main = image.Rect(0, 0, 36, 8)
+	view := u.modelSetupView()
+	require.LessOrEqual(t, lipgloss.Width(view), 36)
+	require.LessOrEqual(t, lipgloss.Height(view), 8)
+	require.Contains(t, ansi.Strip(view), "crush.json")
+	u.handleKeyPressMsg(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})
+	require.True(t, u.dialog.ContainsDialog(dialog.ModelsID))
+	u.handleKeyPressMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	require.False(t, u.dialog.HasDialogs())
+	require.Equal(t, uiOnboarding, u.state)
+}
 
 // As the landing page shrinks it drops its padding first, then the
 // status columns and the model info, and keeps the working directory

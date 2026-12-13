@@ -5,9 +5,9 @@ description: Discover plugin locations, precedence, startup failures, GitHub ins
 tags: Plugins, Provider plugins, Tool plugins, plugin install, plugin update
 ---
 
-A plugin is a Bash script that adds providers or tools to Crush, using the
-same commands as a `crushrc`. Drop it into `~/.config/crush/plugins/` (or
-`.crush/plugins/` in a project) and Crush runs it on startup:
+Plugins can define custom API providers and local model lists, or give the agent
+new tools backed by shell commands. Provider account sign-in and automatic
+model discovery are disabled.
 
 <code-group>
 
@@ -39,11 +39,6 @@ model add example/code-1 --name "Code 1"
 ```
 
 </code-group>
-
-Providers you sign in to work too. Declare the OAuth server with the
-`--oauth-*` flags and `crush login example` takes care of the rest, including
-refreshing tokens. Plugins can also report how much of a plan's quota is left,
-which `crush usage` and the sidebar show.
 
 Plugins can give the agent new tools too. Each tool is backed by a shell
 command, so the agent can talk to your issue tracker, an internal API, or any
@@ -98,8 +93,7 @@ with the same commands you'd use in a `crushrc` (`provider add`, `tool add`,
 and so on), drop it in a plugins folder, and Crush picks it up the next time
 it starts. You don't need any Go code or a new Crush release.
 
-- [Provider plugins](/plugins/providers): add a model provider, including ones you
-  sign in to with OAuth
+- [Provider plugins](/plugins/providers): define API endpoints and explicit model lists
 - [Tool plugins](/plugins/tools): give the agent new tools, backed by any shell
   command
 

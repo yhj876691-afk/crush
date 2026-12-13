@@ -48,16 +48,16 @@ func TestRender(t *testing.T) {
 			notWant: []string{"Thanks for using Crush!"},
 		},
 		{
-			name:   "default with a session prints the logo and the resume lines",
+			name:   "default with a session prints the greeting and the resume lines",
 			banner: config.ExitBannerDefault,
 			sess:   testSession(),
 			want:   []string{"Thanks for using Crush!", "Session", "Fix the flaky test", "Continue"},
 		},
 		{
-			name:   "default without a session still prints the logo",
+			name:   "default without a session still prints the greeting",
 			banner: config.ExitBannerDefault,
 			want:   []string{"Thanks for using Crush!"},
-			// The separator between logo and resume lines must not be left
+			// The separator between greeting and resume lines must not be left
 			// dangling when there is no session.
 			notWant: []string{"Continue"},
 		},
@@ -166,7 +166,7 @@ func TestRenderUsesActiveTheme(t *testing.T) {
 			require.Contains(t, got, "\x1b[1mSession  \x1b[mFix the flaky test")
 			require.Contains(t, got, "\x1b[1mContinue \x1b[mcrush -s 3d4a966")
 			if banner == config.ExitBannerDefault {
-				require.Contains(t, got, "38;2;86;205;120m")
+				require.NotContains(t, got, "Charm™")
 				require.Contains(t, got, "\n   Thanks for using Crush!")
 			}
 		})

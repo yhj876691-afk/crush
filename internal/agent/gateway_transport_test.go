@@ -34,7 +34,7 @@ func TestGatewayTransportHonoursHTTP1(t *testing.T) {
 	require.Same(t, httpx.HTTP1Transport(), logger.Transport)
 }
 
-func TestBuildAnthropicProviderWithTokenPreservesEnvAPIKey(t *testing.T) {
+func TestBuildAnthropicProviderWithBearerPreservesEnvAPIKey(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-real-env-key")
 
 	var gotAPIKey, gotAuth string
@@ -49,7 +49,7 @@ func TestBuildAnthropicProviderWithTokenPreservesEnvAPIKey(t *testing.T) {
 	c := &coordinator{cfg: store}
 
 	headers := map[string]string{}
-	p, err := c.buildAnthropicProvider(server.URL, "", headers, "custom-sub", false, &oauth.Token{AccessToken: "oauth-tok"}, nil)
+	p, err := c.buildAnthropicProvider(server.URL, "Bearer local-key", headers, "custom", nil)
 	require.NoError(t, err)
 	require.NotNil(t, p)
 	require.Equal(t, "sk-real-env-key", os.Getenv("ANTHROPIC_API_KEY"))
@@ -58,11 +58,11 @@ func TestBuildAnthropicProviderWithTokenPreservesEnvAPIKey(t *testing.T) {
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
 	require.NoError(t, err)
 	req.Header.Set("X-Api-Key", "sk-real-env-key")
-	req.Header.Set("Authorization", "Bearer oauth-tok")
-	resp, err := (stripAPIKeyTransport{}).RoundTrip(req)
+	req.Header.Set("Authorization", headers["Authorization"])
+	resp, err := providerClient(nil, headers, "ANTHROPIC", "X-Api-Key", "").Do(req)
 	require.NoError(t, err)
 	resp.Body.Close()
 	require.Empty(t, gotAPIKey)
-	require.Equal(t, "Bearer oauth-tok", gotAuth)
+	require.Equal(t, "Bearer local-key", gotAuth)
 	require.Equal(t, "sk-real-env-key", req.Header.Get("X-Api-Key"))
 }

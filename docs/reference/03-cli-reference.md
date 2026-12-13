@@ -1,83 +1,35 @@
 ---
 title: CLI Reference
-summary: The crush command offers non-interactive and day-to-day operations beyond the TUI.
-description: Reference for the crush command and its subcommands, including server, logs, dirs, models, and update-providers.
-tags: CLI Reference, commands, flags, dirs, update-providers
+summary: Common Crush commands and flags.
+description: Reference the Windows CLI for interactive and non-interactive use.
+tags: CLI Reference, commands, flags
 ---
 
 ## `crush`
 
-Run Crush in the current directory. Useful flags:
+Start the terminal interface in the current directory. Common flags:
 
 | Flag | Description |
-|------|-------------|
-| `-y`, `--yolo` | Skip permission prompts and block dangerous commands. Use `-yy` or `--sysadmin` to allow those too. Be very, very careful. |
-| `-yy`, `--sysadmin` | Skip permission prompts and allow dangerous commands too. Be very, very careful. |
-| `--normal` | Ask for permission again, overriding a `yolo` or `sysadmin` `default_mode`. |
-| `-d`, `--debug` | Enable debug logging |
-| `-c`, `--cwd <path>` | Set the working directory (also keys the shared [workspace](/advanced/sessions)) |
-| `-D`, `--data-dir <path>` | Use a custom Crush data directory |
-| `-C`, `--continue` | Continue the most recent session |
-| `-s`, `--session <id>` | Continue a previous session by ID |
-| `-H`, `--host <address>` | Connect to a specific Crush [server](/server) |
-| `--clean` | Start without reading any config, plugins, skills, context files, custom commands, or saved sessions |
-| `--prompt <name=path>` | Replace a built-in [prompt](/configuration/prompts) for this run (repeatable) |
+| --- | --- |
+| `-y`, `--yolo` | Skip permission prompts and block dangerous commands. |
+| `-yy`, `--sysadmin` | Skip prompts and allow dangerous commands. |
+| `--normal` | Ask before operations, overriding a permissive default mode. |
+| `-d`, `--debug` | Enable debug logging. |
+| `-c`, `--cwd <path>` | Set the working directory. |
+| `-D`, `--data-dir <path>` | Use a custom data directory. |
+| `-C`, `--continue` | Continue the most recent session. |
+| `-s`, `--session <id>` | Continue a session by ID. |
+| `--clean` | Start in an isolated directory without plugins, skills, or saved sessions. Only saved API keys are copied. Endpoints and models must be configured separately. |
 
-For how commands behave when client/server mode is enabled, see
-[Commands](/reference/cli).
+## Other commands
 
-## `crush server`
+- `crush run "prompt"`: send a non-interactive prompt.
+- `crush models`: list configured models.
+- `crush session`: list and manage local sessions.
+- `crush stats`: summarize usage from local session history.
+- `crush dirs`: show configuration and data paths.
+- `crush logs`: view logs.
+- `crush server`: start the optional client/server backend.
+- `crush plugin`: manage plugins and tools.
 
-Run Crush as a shared backend that multiple clients can attach to. See
-[Client/Server Mode](/server) for how to start, stop, and address it,
-the [Server API](/server/api) for its HTTP API, and
-[Sharing a workspace across clients](/advanced/sessions) for how clients group
-into workspaces.
-
-## `crush logs`
-
-Print or follow Crush's logs:
-
-```bash
-# Print the last 1000 lines
-crush logs
-
-# Print the last 500 lines
-crush logs --tail 500
-
-# Follow logs in real time
-crush logs --follow
-```
-
-See [Logging](/advanced/logging) for more.
-
-## `crush dirs`
-
-Show where Crush stores its configuration and data, including any
-project-level config files found from the current directory up to the project
-root:
-
-```bash
-crush dirs
-```
-
-## `crush models`
-
-List available models, in the same `<provider>/<id>` form used by the
-[configuration commands](/providers/reference).
-
-## `crush update-providers`
-
-Update the provider and model catalog from
-[Catwalk](/advanced/provider-updates):
-
-```bash
-crush update-providers              # from Catwalk
-crush update-providers https://…    # from a custom URL
-crush update-providers embedded     # reset to the built-in catalog
-```
-
-## More
-
-Run `crush --help` (or any subcommand with `--help`) for the full list of
-commands and flags.
+Run `crush --help` or `crush <command> --help` for the full command options.

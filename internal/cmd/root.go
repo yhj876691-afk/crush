@@ -31,7 +31,6 @@ import (
 	"github.com/charmbracelet/crush/internal/client"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/db"
-	"github.com/charmbracelet/crush/internal/event"
 	"github.com/charmbracelet/crush/internal/lock"
 	crushlog "github.com/charmbracelet/crush/internal/log"
 	"github.com/charmbracelet/crush/internal/permission"
@@ -78,7 +77,7 @@ func init() {
 	rootCmd.PersistentFlags().Bool("sysadmin", false, "Skip permission prompts and allow dangerous commands, same as -yy")
 	rootCmd.PersistentFlags().Bool("normal", false, "Ask before running commands that need permission, overriding a yolo or sysadmin default_mode")
 	rootCmd.MarkFlagsMutuallyExclusive("yolo", "sysadmin", "normal")
-	rootCmd.PersistentFlags().Bool("clean", false, "Start without reading any config, plugins, skills, context files, custom commands, or saved sessions")
+	rootCmd.PersistentFlags().Bool("clean", false, "Start in an isolated directory. Only saved API keys are copied. Configure endpoints and models separately for this session.")
 	rootCmd.PersistentFlags().StringSlice("channels", nil, "MCP servers to enable as channels (repeatable), e.g. --channels server:webhook")
 	_ = rootCmd.PersistentFlags().MarkHidden("channels")
 	addPromptFlag(rootCmd.PersistentFlags())
@@ -96,11 +95,8 @@ func init() {
 		runCmd,
 		dirsCmd,
 		projectsCmd,
-		updateProvidersCmd,
 		logsCmd,
-		logoutCmd,
 		schemaCmd,
-		loginCmd,
 		statsCmd,
 		sessionCmd,
 	)
@@ -108,8 +104,8 @@ func init() {
 
 var rootCmd = &cobra.Command{
 	Use:   "crush",
-	Short: "A terminal-first AI assistant for software development",
-	Long:  "A glamorous, terminal-first AI assistant for software development and adjacent tasks",
+	Short: "Terminal AI coding assistant",
+	Long:  "A terminal-based coding assistant configured with your own model APIs",
 	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 		if clean, _ := cmd.Flags().GetBool("clean"); clean {
 			if err := startClean(); err != nil {
@@ -123,10 +119,10 @@ var rootCmd = &cobra.Command{
 crush
 
 # Run non-interactively
-crush run "Guess my 5 favorite Pokémon"
+crush run "Summarize my five favorite Pokémon"
 
-# Run a non-interactively with pipes and redirection
-cat README.md | crush run "make this more glamorous" > GLAMOROUS_README.md
+# Run with pipes and redirection
+cat README.md | crush run "Summarize this README" > README-summary.md
 
 # Run with debug logging in a specific directory
 crush --debug --cwd /path/to/project
@@ -144,7 +140,7 @@ crush --normal
 # Run with custom data directory
 crush --data-dir /path/to/custom/.crush
 
-# Start fresh, without reading any config, plugins, skills, or sessions
+# Start in isolation, copying only saved API keys
 crush --clean
 
 # Continue a previous session
@@ -179,8 +175,6 @@ crush --continue
 			sessionID = sess.ID
 		}
 
-		event.AppInitialized()
-
 		com := common.DefaultCommon(ws)
 		model := ui.New(com, sessionID, continueLast)
 		model.SetResumeCommand(resumeCommand(cmd))
@@ -209,9 +203,8 @@ crush --continue
 		_, err = program.Run()
 		restoreStderr()
 		if err != nil {
-			event.Error(err)
 			slog.Error("TUI run error", "error", err)
-			return errors.New("Crush crashed. If metrics are enabled, we were notified about it. If you'd like to report it, please copy the stacktrace above and open an issue at https://github.com/charmbracelet/crush/issues/new?template=bug.yml") //nolint:staticcheck
+			return errors.New("Crush crashed. Please copy the stack trace above if you’d like to report the problem.") //nolint:staticcheck
 		}
 		var banner config.ExitBanner
 		if cfg := com.Config(); cfg != nil {
@@ -565,10 +558,6 @@ func setupLocalWorkspace(cmd *cobra.Command, store *config.ConfigStore) (workspa
 
 	appInstance := app.New(ctx, conn, store, skillsMgr)
 
-	if shouldEnableMetrics(cfg) {
-		event.Init()
-	}
-
 	ws := workspace.NewAppWorkspace(appInstance, store)
 	cleanup := func() { appInstance.Shutdown() }
 	return ws, cleanup, nil
@@ -681,10 +670,6 @@ func connectToServer(cmd *cobra.Command) (*client.Client, *proto.Workspace, func
 		return nil, nil, nil, err
 	}
 	warnPermissionMode(os.Stderr, wsPermMode, ws.PermissionMode)
-
-	if shouldEnableMetrics(ws.Config) {
-		event.Init()
-	}
 
 	if ws.Config != nil {
 		logFile := filepath.Join(ws.Config.Options.DataDirectory, "logs", "crush.log")
@@ -1013,10 +998,8 @@ func safeHostName(hostURL *url.URL) string {
 // serverReadyTimeout returns the total budget for the readiness probe.
 // Overridable via CRUSH_SERVER_READY_TIMEOUT (parsed as a Go duration).
 //
-// Without an override, a server this client has just spawned gets far
-// longer than one it found running: it binds only after loading its config,
-// which can spend tens of seconds fetching the provider catalog on a slow
-// network, and waitForServerReady stops early if it exits.
+// Without an override, a spawned server gets a longer readiness budget
+// while it loads local configuration and starts its services.
 func serverReadyTimeout(spawned bool) time.Duration {
 	def := 10 * time.Second
 	if spawned {
@@ -1444,19 +1427,6 @@ func detachedServerCmd(exe, dir string, args ...string) *exec.Cmd {
 	// that stops it from outliving that client.
 	c.Env = append(os.Environ(), spawnedServerEnv+"=1")
 	return c
-}
-
-func shouldEnableMetrics(cfg *config.Config) bool {
-	if v, _ := strconv.ParseBool(os.Getenv("CRUSH_DISABLE_METRICS")); v {
-		return false
-	}
-	if v, _ := strconv.ParseBool(os.Getenv("DO_NOT_TRACK")); v {
-		return false
-	}
-	if cfg.Options.DisableMetrics {
-		return false
-	}
-	return true
 }
 
 func MaybePrependStdin(prompt string) (string, error) {

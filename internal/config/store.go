@@ -2,7 +2,6 @@ package config
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,17 +15,10 @@ import (
 	"time"
 
 	"charm.land/catwalk/v3/pkg/catwalk"
-	hyperp "github.com/charmbracelet/crush/internal/agent/hyper"
-	"github.com/charmbracelet/crush/internal/discover"
 	"github.com/charmbracelet/crush/internal/env"
 	"github.com/charmbracelet/crush/internal/fsext"
 	"github.com/charmbracelet/crush/internal/lock"
 	"github.com/charmbracelet/crush/internal/oauth"
-	"github.com/charmbracelet/crush/internal/oauth/copilot"
-	"github.com/charmbracelet/crush/internal/oauth/generic"
-	"github.com/charmbracelet/crush/internal/oauth/grok"
-	"github.com/charmbracelet/crush/internal/oauth/hyper"
-	"github.com/charmbracelet/crush/internal/oauth/openai"
 	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -126,12 +118,9 @@ type ConfigStore struct {
 	workspacePath      string   // .crush/crush.json
 	loadedPaths        []string // config files that were successfully loaded
 	configuredFromFile bool
-	knownProviders     []catwalk.Provider
-	providerGens       providerGens // The catalog versions knownProviders came from.
 	overrides          RuntimeOverrides
 	trackedConfigPaths []string                // unique, normalized config file paths
 	snapshots          map[string]fileSnapshot // path -> snapshot at last capture
-	cachedDiscovery    []discoveryJob          // providers whose models came from the discovery cache; guarded by writeMu
 
 	// configMu guards the config pointer field against concurrent
 	// readers (Config) and the writeMu-serialised swap (setConfig). It
@@ -175,10 +164,7 @@ type ConfigStore struct {
 	// means SetConfigFields; tests substitute a failing writer.
 	persistTokenFields func(scope Scope, fields map[string]any) error
 
-	// exchangeToken performs the provider-specific OAuth token exchange.
-	// It is a field so tests can substitute a fake exchange without making
-	// real network calls. Production code leaves it nil, and exchange falls
-	// back to the real provider clients.
+	// Only isolated tests provide a token exchange function.
 	exchangeToken func(ctx context.Context, providerID, refreshToken string) (*oauth.Token, error)
 
 	// authSignalMu guards authSignals, which maps provider IDs to
@@ -236,9 +222,7 @@ func (s *ConfigStore) Resolve(key string) (string, error) {
 
 // KnownProviders returns the list of known providers.
 func (s *ConfigStore) KnownProviders() []catwalk.Provider {
-	s.writeMu.RLock()
-	defer s.writeMu.RUnlock()
-	return s.knownProviders
+	return s.Config().ConfiguredProviders()
 }
 
 // ShouldOnboard reports whether the interactive onboarding flow should be
@@ -276,80 +260,10 @@ func configuredFromFiles(c *Config) bool {
 	return (c.Providers != nil && c.Providers.Len() > 0) || len(c.Models) > 0
 }
 
-// hyperClient fetches the Hyper catalog with the store's live credential.
-func (s *ConfigStore) hyperClient() realHyperClient {
-	return realHyperClient{
-		baseURL:    hyperp.BaseURL(),
-		resolveKey: func(context.Context) string { return ResolveHyperAPIKey(s.Config()) },
-		refreshToken: func(ctx context.Context) error {
-			return s.RefreshOAuthToken(ctx, ScopeGlobal, hyperp.Name)
-		},
-	}
-}
-
-// freshOAuthToken renews an expired login and returns its token, or the old
-// one when renewal fails so the caller can still try it.
-func (s *ConfigStore) freshOAuthToken(ctx context.Context, scope Scope, providerID string) *oauth.Token {
-	pc, ok := s.Config().Providers.Get(providerID)
-	if !ok || pc.OAuthToken == nil || !pc.OAuthToken.IsExpired() {
-		return pc.OAuthToken
-	}
-	if err := s.RefreshOAuthToken(ctx, scope, providerID); err != nil {
-		slog.Warn("Failed to refresh an expired OAuth token", "provider", providerID, "error", err)
-	}
-	if refreshed, ok := s.Config().Providers.Get(providerID); ok && refreshed.OAuthToken != nil {
-		return refreshed.OAuthToken
-	}
-	return pc.OAuthToken
-}
-
-// RefetchHyperProvider re-fetches the Hyper provider catalog from the
-// remote API and updates the in-memory known providers list and config.
-// This is called after OAuth authentication completes so the latest
-// models are available without restarting.
-func (s *ConfigStore) RefetchHyperProvider(ctx context.Context) error {
-	// The syncer may still hold the client of another store in this
-	// process, which would present that store's credential.
-	hyperSyncer.SetFetch(s.hyperClient().Get)
-
-	hyperProvider, err := hyperSyncer.Refetch(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to refetch Hyper provider: %w", err)
-	}
-	if hyperProvider.ID == "" {
-		return nil
-	}
-
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-
-	// Replace or insert the Hyper entry in knownProviders.
-	found := false
-	for i, p := range s.knownProviders {
-		if string(p.ID) == string(hyperProvider.ID) {
-			s.knownProviders[i] = hyperProvider
-			found = true
-			break
-		}
-	}
-	if !found {
-		s.knownProviders = append([]catwalk.Provider{hyperProvider}, s.knownProviders...)
-	}
-
-	// Update the Hyper provider config with the refreshed model list
-	// and endpoint. Use cloneForWrite so readers always see a consistent
-	// snapshot (the store's contract forbids in-place config mutation).
-	nc := s.config.cloneForWrite()
-	if pc, ok := nc.Providers.Get(string(hyperProvider.ID)); ok {
-		pc.Models = hyperProvider.Models
-		if hyperProvider.APIEndpoint != "" {
-			pc.BaseURL = hyperProvider.APIEndpoint
-		}
-		nc.Providers.Set(string(hyperProvider.ID), pc)
-	}
-	nc.SetupAgents()
-	s.setConfig(nc)
-	return nil
+// RefetchHyperProvider remains for source compatibility. Remote model-catalog
+// updates are disabled in this build.
+func (s *ConfigStore) RefetchHyperProvider(context.Context) error {
+	return errors.New("remote model-catalog updates are disabled; configure models locally")
 }
 
 // SetupAgents configures the coder and task agents on the config.
@@ -686,283 +600,16 @@ func (s *ConfigStore) SetTransparentBackground(scope Scope, enabled bool) error 
 	})
 }
 
-// SetProviderAPIKey sets the API key for a provider and persists it.
-// The OpenAI provider holds exactly one credential: storing a ChatGPT
-// token removes a previously entered API key, and storing an API key
-// removes a previous ChatGPT login.
+// SetProviderAPIKey sets a locally configured provider API key and persists it.
 func (s *ConfigStore) SetProviderAPIKey(scope Scope, providerID string, apiKey any) error {
-	var providerConfig ProviderConfig
-	var exists bool
-	var setKeyOrToken func()
-	isToken := false
-
-	switch v := apiKey.(type) {
-	case string:
-		if err := s.SetConfigField(scope, fmt.Sprintf("providers.%s.api_key", providerID), v); err != nil {
-			return fmt.Errorf("failed to save api key to config file: %w", err)
-		}
-		setKeyOrToken = func() {
-			providerConfig.APIKey = v
-			if providerID == string(catwalk.InferenceProviderOpenAI) {
-				// Either OAuth or an API key, never both: the login
-				// leaves nothing usable on the API-key side behind.
-				providerConfig.OAuthToken = nil
-				providerConfig.ChatGPTModels = nil
-			}
-			if providerID == string(catwalk.InferenceProviderXAI) {
-				// Either OAuth or an API key, never both: the key
-				// replaces a previous Grok login, whose refreshes would
-				// otherwise overwrite the key again.
-				providerConfig.OAuthToken = nil
-				providerConfig.GrokModels = nil
-			}
-		}
-		if providerID == string(catwalk.InferenceProviderOpenAI) {
-			// Either OAuth or an API key, never both: the new key
-			// leaves nothing usable on the ChatGPT side behind.
-			if err := s.RemoveConfigField(scope, fmt.Sprintf("providers.%s.oauth", providerID)); err != nil {
-				return err
-			}
-			if err := s.RemoveConfigField(scope, fmt.Sprintf("providers.%s.chatgpt_models", providerID)); err != nil {
-				return err
-			}
-		}
-		if providerID == string(catwalk.InferenceProviderXAI) {
-			// Either OAuth or an API key, never both: the new key
-			// leaves nothing usable on the Grok side behind.
-			if err := s.RemoveConfigField(scope, fmt.Sprintf("providers.%s.oauth", providerID)); err != nil {
-				return err
-			}
-			if err := s.RemoveConfigField(scope, fmt.Sprintf("providers.%s.grok_models", providerID)); err != nil {
-				return err
-			}
-		}
-	case *oauth.Token:
-		isToken = true
-		// Hold the refresh lock across the write so a peer's in-flight
-		// token exchange cannot land on top of a credential the user just
-		// obtained interactively — which would silently invalidate the
-		// login they only just completed.
-		fields := map[string]any{
-			fmt.Sprintf("providers.%s.oauth", providerID): v,
-		}
-		if providerID != string(catwalk.InferenceProviderOpenAI) {
-			fields[fmt.Sprintf("providers.%s.api_key", providerID)] = v.AccessToken
-		}
-		if err := s.withRefreshLock(providerID, func() error {
-			return s.SetConfigFields(scope, fields)
-		}); err != nil {
-			return err
-		}
-		if providerID == string(catwalk.InferenceProviderOpenAI) {
-			// Either OAuth or an API key, never both: the login retires
-			// any key that came before it.
-			if err := s.RemoveConfigField(scope, fmt.Sprintf("providers.%s.api_key", providerID)); err != nil {
-				return err
-			}
-		}
-		setKeyOrToken = func() {
-			providerConfig.OAuthToken = v
-			if providerID == string(catwalk.InferenceProviderOpenAI) {
-				providerConfig.APIKey = ""
-				return
-			}
-			providerConfig.APIKey = v.AccessToken
-			if providerID == string(catwalk.InferenceProviderCopilot) {
-				providerConfig.SetupGitHubCopilot()
-			}
-		}
+	key, ok := apiKey.(string)
+	if !ok {
+		return errors.New("platform sign-in has been removed; configure an API key in crush.json")
 	}
-
-	// Publish under tokenMu so a disk adoption that read the previous
-	// credential cannot overwrite this one.
-	s.tokenMu.Lock()
-	cfg := s.Config()
-	providerConfig, exists = cfg.Providers.Get(providerID)
-	if exists {
-		setKeyOrToken()
-		cfg.Providers.Set(providerID, providerConfig)
-	} else {
-		var foundProvider *catwalk.Provider
-		for _, p := range s.knownProviders {
-			if string(p.ID) == providerID {
-				foundProvider = &p
-				break
-			}
-		}
-
-		if foundProvider != nil {
-			providerConfig = ProviderConfig{
-				ID:           providerID,
-				Name:         foundProvider.Name,
-				BaseURL:      foundProvider.APIEndpoint,
-				Type:         foundProvider.Type,
-				Disable:      false,
-				ExtraHeaders: make(map[string]string),
-				ExtraParams:  make(map[string]string),
-				Models:       foundProvider.Models,
-			}
-			setKeyOrToken()
-		} else {
-			s.tokenMu.Unlock()
-			return fmt.Errorf("provider with ID %s not found in known providers", providerID)
-		}
-		cfg.Providers.Set(providerID, providerConfig)
+	if _, exists := s.Config().Providers.Get(providerID); !exists {
+		return fmt.Errorf("provider %q is not configured", providerID)
 	}
-	// A new sign-in, or a key that retires the OAuth login, replaces any
-	// refreshed token still waiting to be saved, so that save must not be
-	// retried over it.
-	if isToken || providerConfig.OAuthToken == nil {
-		delete(s.pendingPersist, providerID)
-	}
-	s.tokenMu.Unlock()
-
-	// After authenticating with Hyper, re-fetch the provider catalog so
-	// the latest models are available without restarting.
-	if providerID == "hyper" {
-		if refetchErr := s.RefetchHyperProvider(context.Background()); refetchErr != nil {
-			slog.Warn("Failed to refetch Hyper provider after auth", "error", refetchErr)
-		}
-	}
-	// After authenticating with a ChatGPT account, fetch the Codex model
-	// catalog the subscription grants and persist it so the models
-	// dialog can offer it beside the API-key catalog.
-	if providerID == string(catwalk.InferenceProviderOpenAI) && isToken {
-		s.refetchOpenAIModels(context.Background(), scope)
-	}
-	// Same for a Grok account: fetch the model catalog the Grok plan
-	// grants and persist it.
-	if providerID == string(catwalk.InferenceProviderXAI) && isToken {
-		s.refetchGrokModels(context.Background(), scope)
-	}
-	// A provider whose catalog sits behind its login lists no models until
-	// signed in, so read the catalog now rather than at the next start.
-	if isToken && providerConfig.Catalog != nil {
-		s.refetchCatalog(providerID, providerConfig)
-	}
-	return nil
-}
-
-// refetchCatalog reads a provider's declared model catalog with its fresh
-// credential and keeps the result in memory. A failure leaves the existing
-// models in place and the login still succeeds.
-func (s *ConfigStore) refetchCatalog(providerID string, pc ProviderConfig) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	models, err := discover.Catalog(ctx, discover.CatalogConfig{
-		ID:       cmp.Or(pc.ID, providerID),
-		Spec:     pc.Catalog,
-		BaseURL:  pc.BaseURL,
-		Bearer:   pc.OAuthToken.AccessToken,
-		Headers:  pc.ExtraHeaders,
-		Existing: pc.Models,
-	}, s.resolver)
-	if err != nil {
-		slog.Warn("Failed to fetch provider model catalog after sign-in", "provider", providerID, "error", err)
-		return
-	}
-	pc.Models = models
-	s.Config().Providers.Set(providerID, pc)
-}
-
-// fetchOpenAIModels fetches the ChatGPT model catalog from the Codex
-// backend. A package variable so tests can stub the network call,
-// matching how the catwalk and hyper syncers are swappable globals.
-var fetchOpenAIModels = openai.Models
-
-// refetchOpenAIModels stores the Codex model catalog the ChatGPT plan
-// grants next to the provider's API-key models. Best effort: a failure
-// leaves the existing catalog in place and the login still succeeds.
-func (s *ConfigStore) refetchOpenAIModels(ctx context.Context, scope Scope) {
-	const providerID = string(catwalk.InferenceProviderOpenAI)
-	// The models endpoint rejects a stale token with a 401.
-	token := s.freshOAuthToken(ctx, scope, providerID)
-	if token == nil {
-		return
-	}
-	models, err := fetchOpenAIModels(ctx, token)
-	if err != nil {
-		slog.Warn("Failed to fetch ChatGPT model catalog after auth", "error", err)
-		return
-	}
-	if err := s.update(scope, func(c *Config) map[string]any {
-		p, ok := c.Providers.Get(providerID)
-		if !ok {
-			return nil
-		}
-		p.ChatGPTModels = models
-		c.Providers.Set(providerID, p)
-		return map[string]any{
-			"providers.openai.chatgpt_models": models,
-		}
-	}); err != nil {
-		slog.Warn("Failed to persist ChatGPT model catalog", "error", err)
-	}
-}
-
-// RefetchOpenAIChatGPTModels fills in the ChatGPT model catalog when the
-// OpenAI provider is signed in but has none — because the fetch at login
-// time failed, or the credentials predate the catalog. A no-op once the
-// catalog exists, so callers can invoke it freely on model updates: an
-// existing catalog is refreshed at startup instead, when Catwalk delivers
-// a new one (see Load).
-func (s *ConfigStore) RefetchOpenAIChatGPTModels(ctx context.Context) {
-	cfg := s.Config()
-	pc, ok := cfg.Providers.Get(string(catwalk.InferenceProviderOpenAI))
-	if !ok || pc.OAuthToken == nil || len(pc.ChatGPTModels) > 0 {
-		return
-	}
-	s.refetchOpenAIModels(ctx, ScopeGlobal)
-}
-
-// fetchGrokModels fetches the Grok model catalog from the xAI API. A
-// package variable so tests can stub the network call, matching how the
-// catwalk and hyper syncers are swappable globals.
-var fetchGrokModels = grok.Models
-
-// refetchGrokModels stores the model catalog the Grok plan grants next
-// to the provider's API-key models. Best effort: a failure leaves the
-// existing catalog in place and the login still succeeds.
-func (s *ConfigStore) refetchGrokModels(ctx context.Context, scope Scope) {
-	const providerID = string(catwalk.InferenceProviderXAI)
-	// The models endpoint rejects a stale token with a 401.
-	token := s.freshOAuthToken(ctx, scope, providerID)
-	if token == nil {
-		return
-	}
-	models, err := fetchGrokModels(ctx, token)
-	if err != nil {
-		slog.Warn("Failed to fetch Grok model catalog after auth", "error", err)
-		return
-	}
-	if err := s.update(scope, func(c *Config) map[string]any {
-		p, ok := c.Providers.Get(providerID)
-		if !ok {
-			return nil
-		}
-		p.GrokModels = models
-		c.Providers.Set(providerID, p)
-		return map[string]any{
-			"providers.xai.grok_models": models,
-		}
-	}); err != nil {
-		slog.Warn("Failed to persist Grok model catalog", "error", err)
-	}
-}
-
-// RefetchGrokModels fills in the Grok model catalog when the xAI
-// provider is signed in but has none — because the fetch at login time
-// failed, or the credentials predate the catalog. A no-op once the
-// catalog exists, so callers can invoke it freely on model updates: an
-// existing catalog is refreshed at startup instead, when Catwalk
-// delivers a new one (see Load).
-func (s *ConfigStore) RefetchGrokModels(ctx context.Context) {
-	cfg := s.Config()
-	pc, ok := cfg.Providers.Get(string(catwalk.InferenceProviderXAI))
-	if !ok || pc.OAuthToken == nil || len(pc.GrokModels) > 0 {
-		return
-	}
-	s.refetchGrokModels(ctx, ScopeGlobal)
+	return s.SetConfigField(scope, "providers."+gjson.Escape(providerID)+".api_key", key)
 }
 
 // RefreshOAuthToken refreshes the OAuth token for the given provider.
@@ -1276,19 +923,9 @@ func (s *ConfigStore) retryPendingPersist(ctx context.Context, providerID string
 	return s.retryPendingPersistLocked(providerID)
 }
 
-// writeTokenFields persists token as the provider's credential. A --clean
-// start saves it back to the file its login came from as well, since the
-// refresh token that file holds has just been spent.
+// writeTokenFields persists the token only within the current configuration.
 func (s *ConfigStore) writeTokenFields(scope Scope, providerID string, token *oauth.Token) error {
 	fields := tokenFields(providerID, token)
-	if path := cleanLoginsPath(); path != "" && scope == ScopeGlobal {
-		// The token is still saved for this session below; failing here only
-		// means other sessions must sign in again, so it does not fail the
-		// refresh.
-		if err := saveLoginBack(path, providerID, fields); err != nil {
-			slog.Warn("Failed to save a refreshed login back for other sessions", "provider", providerID, "path", path, "error", err)
-		}
-	}
 	if s.persistTokenFields != nil {
 		return s.persistTokenFields(scope, fields)
 	}
@@ -1584,29 +1221,12 @@ func (s *ConfigStore) exchange(ctx context.Context, providerID, refreshToken str
 	return token, err
 }
 
-// exchangeWithProvider calls the provider's token endpoint. Tests may
-// override it via the exchangeToken field.
+// exchangeWithProvider keeps legacy refresh calls offline.
 func (s *ConfigStore) exchangeWithProvider(ctx context.Context, providerID, refreshToken string) (*oauth.Token, error) {
 	if s.exchangeToken != nil {
 		return s.exchangeToken(ctx, providerID, refreshToken)
 	}
-	switch providerID {
-	case string(catwalk.InferenceProviderCopilot):
-		return copilot.RefreshToken(ctx, refreshToken)
-	case string(catwalk.InferenceProviderOpenAI):
-		return openai.RefreshToken(ctx, refreshToken)
-	case string(catwalk.InferenceProviderXAI):
-		return grok.RefreshToken(ctx, refreshToken)
-	case hyperp.Name:
-		return hyper.ExchangeToken(ctx, refreshToken)
-	default:
-		// A provider declared in config drives its own refresh from the
-		// OAuth block that declared it, so plugins need no code here.
-		if pc, ok := s.Config().Providers.Get(providerID); ok && pc.UsesOAuth() {
-			return generic.RefreshToken(ctx, pc.Auth, refreshToken)
-		}
-		return nil, fmt.Errorf("OAuth refresh not supported for provider %s", providerID)
-	}
+	return nil, fmt.Errorf("model provider OAuth is disabled for %s", providerID)
 }
 
 // withRefreshLock runs fn while holding the per-provider cross-process
@@ -1632,8 +1252,7 @@ func (s *ConfigStore) withRefreshLock(providerID string, fn func() error) error 
 // on demand by lock.File and is never removed (flock keys on inode, not
 // path).
 func (s *ConfigStore) refreshLockPath(providerID string) string {
-	// A --clean start shares the lock of the sessions its logins came from.
-	dir := filepath.Join(filepath.Dir(cmp.Or(cleanLoginsPath(), s.globalDataPath)), "locks")
+	dir := filepath.Join(filepath.Dir(s.globalDataPath), "locks")
 	_ = os.MkdirAll(dir, 0o755)
 	return filepath.Join(dir, fmt.Sprintf("%s.refresh.lock", providerID))
 }
@@ -1697,9 +1316,6 @@ func withToken(providerConfig ProviderConfig, providerID string, token *oauth.To
 	if providerID != string(catwalk.InferenceProviderOpenAI) {
 		providerConfig.APIKey = token.AccessToken
 	}
-	if providerID == string(catwalk.InferenceProviderCopilot) {
-		providerConfig.SetupGitHubCopilot()
-	}
 	return providerConfig
 }
 
@@ -1710,11 +1326,6 @@ func (s *ConfigStore) loadTokenFromDisk(scope Scope, providerID string) (*oauth.
 	path, err := s.configPath(scope)
 	if err != nil {
 		return nil, err
-	}
-	// A --clean start watches the file its logins came from, where other
-	// sessions save the tokens they refresh.
-	if clean := cleanLoginsPath(); clean != "" && scope == ScopeGlobal {
-		path = clean
 	}
 
 	data, err := fsext.ReadFile(path)
@@ -1796,39 +1407,6 @@ func NewTestStore(cfg *Config, loadedPaths ...string) *ConfigStore {
 		loadedPaths: loadedPaths,
 		resolver:    NewShellVariableResolver(env.New()),
 	}
-}
-
-// ImportCopilot attempts to import a GitHub Copilot token from disk.
-func (s *ConfigStore) ImportCopilot() (*oauth.Token, bool) {
-	if s.HasConfigField(ScopeGlobal, "providers.copilot.api_key") || s.HasConfigField(ScopeGlobal, "providers.copilot.oauth") {
-		return nil, false
-	}
-
-	diskToken, hasDiskToken := copilot.RefreshTokenFromDisk()
-	if !hasDiskToken {
-		return nil, false
-	}
-
-	slog.Info("Found existing GitHub Copilot token on disk. Authenticating...")
-	token, err := copilot.RefreshToken(context.TODO(), diskToken)
-	if err != nil {
-		slog.Error("Unable to import GitHub Copilot token", "error", err)
-		return nil, false
-	}
-
-	if err := s.SetProviderAPIKey(ScopeGlobal, string(catwalk.InferenceProviderCopilot), token); err != nil {
-		return token, false
-	}
-
-	if err := s.SetConfigFields(ScopeGlobal, map[string]any{
-		"providers.copilot.api_key": token.AccessToken,
-		"providers.copilot.oauth":   token,
-	}); err != nil {
-		slog.Error("Unable to save GitHub Copilot token to disk", "error", err)
-	}
-
-	slog.Info("GitHub Copilot successfully imported")
-	return token, true
 }
 
 // StalenessResult contains the result of a staleness check.
@@ -2023,8 +1601,7 @@ func (s *ConfigStore) reloadFromDiskLocked(ctx context.Context) error {
 	// Preserve runtime overrides
 	overrides := s.overrides
 
-	// Capture explicit provider/model setup before environment discovery
-	// and this instance's runtime overrides are layered on (mirrors Load).
+	// Capture explicit provider/model setup before applying runtime overrides.
 	configuredFromFile := configuredFromFiles(cfg)
 
 	// Reapply model choices made in this instance. The global config file is
@@ -2042,39 +1619,27 @@ func (s *ConfigStore) reloadFromDiskLocked(ctx context.Context) error {
 	// like AWS_PROFILE are visible to the AWS SDK credential chain.
 	cfg.applyEnv(resolver)
 
-	gens := currentProviderGens()
-	providers, err := Providers(cfg)
-	if err != nil {
-		if len(providers) == 0 {
-			return fmt.Errorf("failed to load providers during reload: %w", err)
-		}
-		slog.Warn("Reload continuing with the previously known providers", "error", err)
-	}
-
-	if err := cfg.configureProviders(ctx, s, env, resolver, providers); err != nil {
+	// Model providers and their model lists come only from local config. Do not
+	// initialize the upstream provider catalog during a reload.
+	cfg.Options.DisableDefaultProviders = true
+	if err := cfg.configureProviders(ctx, s, env, resolver, nil); err != nil {
 		return fmt.Errorf("failed to configure providers during reload: %w", err)
 	}
-
-	// A refreshed token that could not be saved is newer than what the
-	// reload just read from disk, so carry it over.
-	s.reapplyPendingTokens(cfg)
 
 	// Finish models and agents before publishing, so readers never see a
 	// half-set-up config.
 	if !cfg.IsConfigured() {
 		slog.Warn("No providers configured after reload")
 	} else {
-		resolved, err := resolveSelectedModels(cfg, providers)
+		resolved, err := resolveSelectedModels(cfg, nil)
 		if err != nil {
 			return fmt.Errorf("failed to configure selected models during reload: %w", err)
 		}
 		cfg.Models[SelectedModelTypeLarge] = resolved.Large
 		cfg.Models[SelectedModelTypeSmall] = resolved.Small
-		// Logging out of the selected provider leaves nothing usable
-		// to build an agent with; the picker still lists its models,
-		// and signing in again completes the setup.
+		// Model provider accounts are not used; only local API keys and model lists are loaded.
 		if !cfg.HasUsableSelection() {
-			slog.Warn("No signed-in provider after reload, waiting for a sign-in")
+			slog.Warn("No configured model is selected")
 		} else {
 			cfg.SetupAgents()
 		}
@@ -2084,8 +1649,6 @@ func (s *ConfigStore) reloadFromDiskLocked(ctx context.Context) error {
 	s.loadedPaths = loadedPaths
 	s.configuredFromFile = configuredFromFile
 	s.resolver = resolver
-	s.knownProviders = providers
-	s.providerGens = gens
 	s.overrides = overrides
 	s.workspacePath = workspacePath
 

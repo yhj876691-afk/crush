@@ -18,10 +18,12 @@ func twoProviderConfig(provider, model string) string {
 		},
 		"providers": {
 			"openai": {
+				"base_url": "https://openai.example.invalid/v1",
 				"api_key": "test-key",
 				"models": [{"id": "gpt-4", "name": "GPT-4"}]
 			},
 			"anthropic": {
+				"base_url": "https://anthropic.example.invalid",
 				"api_key": "test-key-2",
 				"models": [{"id": "claude-3", "name": "Claude 3"}]
 			}
@@ -40,8 +42,6 @@ func TestModelSelectionSurvivesPeerWrite(t *testing.T) {
 
 	t.Setenv("CRUSH_GLOBAL_CONFIG", dir)
 	t.Setenv("CRUSH_GLOBAL_DATA", dir)
-	resetProviderState()
-	t.Cleanup(resetProviderState)
 
 	require.NoError(t, os.WriteFile(configPath, []byte(twoProviderConfig("openai", "gpt-4")), 0o600))
 
@@ -70,15 +70,13 @@ func TestModelSelectionSurvivesPeerWrite(t *testing.T) {
 
 // TestModelSelectionYieldsToDiskWhenUnchosen verifies the other half of the
 // rule: a model type this instance never selected still follows the config
-// file, so external edits and `crush login` defaults keep working.
+// file, so external edits keep working.
 func TestModelSelectionYieldsToDiskWhenUnchosen(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "crush.json")
 
 	t.Setenv("CRUSH_GLOBAL_CONFIG", dir)
 	t.Setenv("CRUSH_GLOBAL_DATA", dir)
-	resetProviderState()
-	t.Cleanup(resetProviderState)
 
 	require.NoError(t, os.WriteFile(configPath, []byte(twoProviderConfig("openai", "gpt-4")), 0o600))
 

@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/crush/internal/ui/styles"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +19,7 @@ import (
 func TestWrappedLinkBreaksAtFixedWidths(t *testing.T) {
 	t.Parallel()
 
-	const url = "https://accounts.x.ai/oauth2/authorize?client-id=abc-def-ghi&redirect-uri=http%3A%2F%2F127.0.0.1&state=xyz-123"
+	const url = "https://auth.example.com/authorize?client-id=abc-def-ghi&redirect-uri=http%3A%2F%2F127.0.0.1&state=xyz-123"
 	for _, w := range []int{56, 34, 7} {
 		out := wrappedLink(lipgloss.NewStyle(), url, "id=test", w)
 		lines := strings.Split(out, "\n")
@@ -56,12 +56,13 @@ func TestAuthErrorBlockFlattensReason(t *testing.T) {
 	t.Parallel()
 
 	s := styles.CharmtonePantera()
-	out := ansi.Strip(authErrorBlock(&s, 60, errText(errors.New("listen tcp:\n  bind:   address in use"))))
+	reason := errText(errors.New("listen tcp:\n  bind:   address in use"))
+	out := ansi.Strip(fitAuthParts(authErrorParts(&s, 60, reason), -1))
 	require.Contains(t, out, "Authentication failed.")
 	require.Contains(t, out, "listen tcp: bind: address in use")
 
 	require.Empty(t, errText(nil))
-	out = ansi.Strip(authErrorBlock(&s, 60, errText(nil)))
+	out = ansi.Strip(fitAuthParts(authErrorParts(&s, 60, errText(nil)), -1))
 	require.Equal(t, 3, lipgloss.Height(out), "blank, header, blank")
 }
 
@@ -70,56 +71,25 @@ func TestAuthErrorBlockFlattensReason(t *testing.T) {
 func requireLinkDrawn(t *testing.T, lines []string, url string, w int) {
 	t.Helper()
 	s := styles.CharmtonePantera()
-	_, inner := authWidths(&s, uvRect(w, 1), authDialogMaxWidth)
+	_, inner := authWidths(&s, uv.Rect(0, 0, w, 1), authDialogMaxWidth)
 	screen := strings.Join(lines, "\n")
 	for _, l := range strings.Split(ansi.Strip(authLinkBlock(&s, inner, url, "test", "")), "\n") {
 		require.Contains(t, screen, l, "width %d", w)
 	}
 }
 
-// TestFitAuthPartsShedsInOrder verifies a sign-in body gives way in
-// order: the box shrinks first, then spacers, then clippable text, and
-// the cursor is dropped once its row is cut.
+// The MCP URL stays visible until every spacer has been removed.
 func TestFitAuthPartsShedsInOrder(t *testing.T) {
 	t.Parallel()
-
-	box := authPart{kind: authBox, height: 5, render: func(h int) string {
-		return strings.TrimSuffix(strings.Repeat("b\n", h), "\n")
-	}}
-	input := authTextPart("input")
-	input.cur = &tea.Cursor{}
-	parts := []authPart{authGapPart(), input, authGapPart(), box, authGapPart(), authClipPart("u1\nu2\nu3"), authGapPart()}
-
-	fit := func(rows int) (string, *tea.Cursor) {
-		out, cur := fitAuthParts(parts, rows)
-		lines := strings.Split(out, "\n")
-		for i, l := range lines {
-			lines[i] = strings.TrimRight(l, " ")
+	parts := []authPart{authGapPart(), authTextPart("ok"), authGapPart(), authClipPart("u1\nu2\nu3"), authGapPart()}
+	fit := func(rows int) string {
+		lines := strings.Split(fitAuthParts(parts, rows), "\n")
+		for i, line := range lines {
+			lines[i] = strings.TrimRight(line, " ")
 		}
-		return strings.Join(lines, "\n"), cur
+		return strings.Join(lines, "\n")
 	}
-	full, cur := fit(-1)
-	require.Equal(t, 13, lipgloss.Height(full))
-	require.Equal(t, 1, cur.Y)
-
-	// Two rows short: the box gives up two rows, nothing else changes.
-	out, _ := fit(11)
-	require.Equal(t, "\ninput\n\nb\nb\nb\n\nu1\nu2\nu3\n", out)
-
-	// Then spacers between content go, bottom first, before the ones
-	// at the top and bottom of the body.
-	out, _ = fit(10)
-	require.Equal(t, "\ninput\n\nb\nb\nb\nu1\nu2\nu3\n", out)
-	out, _ = fit(9)
-	require.Equal(t, "\ninput\nb\nb\nb\nu1\nu2\nu3\n", out)
-
-	// Then the clippable text is cut with an ellipsis, which takes the
-	// last cell of a full-width line.
-	out, cur = fit(5)
-	require.Equal(t, "input\nb\nb\nb\nu…", out)
-	require.Equal(t, 0, cur.Y)
-
-	// With no room for the input row the cursor is gone.
-	_, cur = fitAuthParts([]authPart{authTextPart("a\nb"), input}, 2)
-	require.Nil(t, cur)
+	require.Equal(t, "\nok\nu1\nu2\nu3\n", fit(6))
+	require.Equal(t, "ok\nu1\nu2\nu3", fit(4))
+	require.Equal(t, "ok\nu…", fit(2))
 }

@@ -147,13 +147,11 @@ func TestAssistantInfoItem_WrapsCompletionFooter(t *testing.T) {
 	t.Parallel()
 
 	completedAt := todayAt(23, 23, 0)
-	savings := 13.0
 	msg := &message.Message{
-		ID:                      "assistant",
-		Role:                    message.Assistant,
-		Provider:                "test",
-		PrismModelName:          "模型 " + strings.Repeat("long-model-name", 8),
-		PrismHypercreditSavings: &savings,
+		ID:             "assistant",
+		Role:           message.Assistant,
+		Provider:       "test",
+		PrismModelName: "模型 " + strings.Repeat("long-model-name", 8),
 		Parts: []message.ContentPart{
 			message.Finish{Reason: message.FinishReasonEndTurn, Time: completedAt.Unix()},
 		},
@@ -171,7 +169,7 @@ func TestAssistantInfoItem_WrapsCompletionFooter(t *testing.T) {
 		}
 		text := strings.Join(strings.Fields(ansi.Strip(out)), "")
 		require.Contains(t, text, "in4s•23:23")
-		require.Contains(t, text, "◆13Saved")
+		require.NotContains(t, text, "Saved")
 		require.Contains(t, text, strings.ReplaceAll(msg.PrismModelName, " ", ""))
 	}
 }

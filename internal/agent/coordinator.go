@@ -22,7 +22,6 @@ import (
 
 	"charm.land/catwalk/v3/pkg/catwalk"
 	"charm.land/fantasy"
-	"github.com/charmbracelet/crush/internal/agent/hyper"
 	"github.com/charmbracelet/crush/internal/agent/notify"
 	"github.com/charmbracelet/crush/internal/agent/prompt"
 	"github.com/charmbracelet/crush/internal/agent/tools"
@@ -31,7 +30,6 @@ import (
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/csync"
 	"github.com/charmbracelet/crush/internal/discover"
-	"github.com/charmbracelet/crush/internal/event"
 	"github.com/charmbracelet/crush/internal/filetracker"
 	"github.com/charmbracelet/crush/internal/gateway"
 	"github.com/charmbracelet/crush/internal/history"
@@ -42,8 +40,6 @@ import (
 	"github.com/charmbracelet/crush/internal/lsp"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/oauth"
-	"github.com/charmbracelet/crush/internal/oauth/copilot"
-	openaioauth "github.com/charmbracelet/crush/internal/oauth/openai"
 	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/proto"
 	"github.com/charmbracelet/crush/internal/pubsub"
@@ -76,20 +72,9 @@ var (
 	errModelNotFound              = errors.New("model not found in provider config")
 )
 
-// aheadRefreshTimeout bounds an OAuth renewal that runs ahead of expiry.
-// It is detached from the turn, so nothing else would ever stop it.
-const aheadRefreshTimeout = 2 * time.Minute
-
-// backgroundRefreshShutdownWait bounds how long shutdown waits for an
-// ahead-of-time OAuth renewal to save its result. Shutdown cancels a
-// renewal that has not reached the provider yet, so the wait only matters
-// for one whose exchange is already in flight, and it has to cover that
-// exchange plus the write to disk.
-const backgroundRefreshShutdownWait = config.TokenExchangeTimeout + 5*time.Second
-
 // servingProvider returns the fantasy provider package that serves the
 // given provider and model. Providers with bespoke SDKs (Bedrock, Azure,
-// Google, Vertex AI, OpenRouter, Vercel, Hyper) are selected by ID;
+// Google, Vertex AI, OpenRouter, Vercel) are selected by ID;
 // everything else, gateways like Copilot and OpenCode included, is
 // determined by the catwalk type, which describes the API endpoint
 // format the model speaks and so the key its provider options are read
@@ -103,11 +88,11 @@ func servingProvider(providerCfg config.ProviderConfig, model catwalk.Model) str
 	case string(catwalk.InferenceProviderGemini), string(catwalk.InferenceProviderVertexAI):
 		return google.Name
 	case string(catwalk.InferenceProviderOpenRouter):
-		return openrouter.Name
+		if strings.TrimRight(providerCfg.BaseURL, "/") == openrouter.DefaultURL {
+			return openrouter.Name
+		}
 	case string(catwalk.InferenceProviderVercel):
 		return vercel.Name
-	case hyper.Name:
-		return hyper.Name
 	}
 
 	switch model.EffectiveType(providerCfg.Type) {
@@ -251,19 +236,6 @@ type coordinator struct {
 	// titles is shared by every agent built here, sub-agents included, so
 	// CancelAll on the current agent drains all title generation.
 	titles titleTracker
-
-	// bgRefreshMu guards bgRefreshClosed and bgRefreshInFlight, and makes
-	// checking them and registering with bgRefreshes one step, so shutdown
-	// cannot miss a renewal that starts just as it begins.
-	bgRefreshMu       sync.Mutex
-	bgRefreshClosed   bool
-	bgRefreshCtx      context.Context // cancelled when shutdown begins
-	bgRefreshCancel   context.CancelFunc
-	bgRefreshInFlight map[string]bool // provider ID -> ahead-of-time renewal running
-	bgRefreshes       sync.WaitGroup
-	// refreshAhead performs an ahead-of-time renewal. Nil means the
-	// config store's RefreshOAuthToken; tests substitute their own.
-	refreshAhead func(ctx context.Context, providerID string) error
 }
 
 // CoordinatorOptions holds the dependencies for NewCoordinator. Using a
@@ -507,15 +479,6 @@ func (c *coordinator) run(ctx context.Context, accept *AcceptedRun, report *mess
 
 	mergedOptions, temp, topP, topK, freqPenalty, presPenalty := mergeCallOptions(model, providerCfg)
 
-	// Inject session_id for OpenRouter sticky routing (no-op for other providers).
-	injectOpenrouterSessionID(mergedOptions, sessionID)
-
-	if err := c.refreshTokenIfExpired(ctx, providerCfg); err != nil {
-		// NOTE(@andreynering): We don't return here because the event handling to ask the user to reauthenticate
-		// depends on the flow below. If refresh fails, proceed with the token we have.
-		slog.Error("Failed to refresh OAuth2 token. Proceeding with existing token.", "error", err)
-	}
-
 	// Coalesce per-attempt RunComplete payloads so only the final
 	// outcome reaches subscribers. Without this, the first attempt's
 	// failed RunComplete (unauthorized) would race ahead of the
@@ -572,8 +535,6 @@ func (c *coordinator) run(ctx context.Context, accept *AcceptedRun, report *mess
 	beforeLoaded := c.skillTracker.LoadedNames()
 	result, originalErr := run()
 	logTurnSkillUsage(sessionID, prompt, c.skillsMgr.ActiveSkills(), c.skillTracker, beforeLoaded)
-
-	c.askToSignInAgain(originalErr, model)
 
 	completionPublisher := c.completionPublisher(agentName)
 	if hasLatest && completionPublisher != nil {
@@ -820,7 +781,7 @@ func getProviderOptions(model Model, providerCfg config.ProviderConfig) fantasy.
 			options[google.Name] = parsed
 		}
 
-	case openaicompat.Name, hyper.Name:
+	case openaicompat.Name:
 		extraBody := make(map[string]any)
 
 		_, hasReasoningEffort := mergedOptions["reasoning_effort"]
@@ -845,8 +806,6 @@ func getProviderOptions(model Model, providerCfg config.ProviderConfig) fantasy.
 		// TODO: Abstract this in Fantasy somehow?
 		// TODO: Allow custom providers to specify how to set this?
 		switch providerCfg.ID {
-		case hyper.Name:
-			extraBody["thinking"] = model.ModelCfg.Think
 		case string(catwalk.InferenceProviderIoNet):
 			if _, ok := extraBody["reasoning"]; !ok && model.CatwalkCfg.CanReason() {
 				if model.ModelCfg.Think {
@@ -957,19 +916,6 @@ func getProviderOptions(model Model, providerCfg config.ProviderConfig) fantasy.
 	}
 
 	return options
-}
-
-// injectOpenrouterSessionID adds session_id to OpenRouter ProviderOptions
-// ExtraBody for sticky routing and upstream session grouping.
-func injectOpenrouterSessionID(opts fantasy.ProviderOptions, sessionID string) {
-	if o, ok := opts[openrouter.Name].(*openrouter.ProviderOptions); ok {
-		if o.ExtraBody == nil {
-			o.ExtraBody = make(map[string]any)
-		}
-		if _, exists := o.ExtraBody["session_id"]; !exists {
-			o.ExtraBody["session_id"] = session.HashID(sessionID)
-		}
-	}
 }
 
 func mergeCallOptions(model Model, cfg config.ProviderConfig) (fantasy.ProviderOptions, *float64, *float64, *int64, *float64, *float64) {
@@ -1345,31 +1291,23 @@ func (c *coordinator) observesMemory(isSubAgent bool) bool {
 // goes through here, so an override gets everything a configured model
 // gets: provider construction, catalog resolution, request timeouts, and
 // the provider-specific wrappers.
-func (c *coordinator) buildModelFromSelection(ctx context.Context, modelCfg config.SelectedModel, isSubAgent bool) (Model, error) {
+func (c *coordinator) buildModelFromSelection(ctx context.Context, modelCfg config.SelectedModel) (Model, error) {
 	providerCfg, ok := c.cfg.Config().Providers.Get(modelCfg.Provider)
 	if !ok {
 		return Model{}, fmt.Errorf("%s %w", modelCfg.Provider, errModelProviderNotConfigured)
 	}
-	// Resolve the selected model from the provider's whole catalog: an
-	// API-key model, a ChatGPT subscription model, or a Grok one. The
-	// subscription catalogs live outside Models, so looking only there
-	// strands a Grok/ChatGPT model that catwalk doesn't also publish.
+	// Only IDs explicitly declared for this provider are selectable.
 	catwalkModel := c.cfg.Config().GetModel(modelCfg.Provider, modelCfg.Model)
 	if catwalkModel == nil {
 		return Model{}, fmt.Errorf("%s %w", modelCfg.Model, errModelNotFound)
 	}
 
-	provider, err := c.buildProvider(providerCfg, modelCfg, isSubAgent, catwalkModel.EffectiveType(providerCfg.Type))
+	provider, err := c.buildProvider(providerCfg, modelCfg, catwalkModel.EffectiveType(providerCfg.Type))
 	if err != nil {
 		return Model{}, err
 	}
 
-	modelID := modelCfg.Model
-	if modelCfg.Provider == openrouter.Name && isExactoSupported(modelID) {
-		modelID += ":exacto"
-	}
-
-	languageModel, err := provider.LanguageModel(ctx, modelID)
+	languageModel, err := provider.LanguageModel(ctx, modelCfg.Model)
 	if err != nil {
 		return Model{}, err
 	}
@@ -1380,18 +1318,11 @@ func (c *coordinator) buildModelFromSelection(ctx context.Context, modelCfg conf
 	languageModel = newRequestGuardModel(languageModel, c.cfg.Config().Options.GetRequestTimeout())
 	languageModel = newRefusalRetryModel(languageModel)
 
-	// Hyper completions no longer report the hypercredit balance, so wrap
-	// the Hyper models to fetch it from /v1/credits on every request.
-	if modelCfg.Provider == hyper.Name {
-		languageModel = newHyperCreditsModel(languageModel, c.hyperAPIKey)
-	}
-
 	return Model{
 		Model:        languageModel,
 		CatwalkCfg:   *catwalkModel,
 		ModelCfg:     modelCfg,
 		FlatRate:     providerCfg.FlatRate,
-		OAuth:        providerCfg.OAuthToken != nil,
 		ProviderName: providerCfg.Name,
 
 		SystemPromptPrefix:    providerCfg.SystemPromptPrefix,
@@ -1399,47 +1330,20 @@ func (c *coordinator) buildModelFromSelection(ctx context.Context, modelCfg conf
 	}, nil
 }
 
-// hyperAPIKey resolves the Hyper API key from the live config, so an
-// OAuth token refreshed after the models were built is picked up by the
-// next credits fetch.
-func (c *coordinator) hyperAPIKey() string {
-	return config.ResolveHyperAPIKey(c.cfg.Config())
-}
-
-func (c *coordinator) buildAnthropicProvider(baseURL, apiKey string, headers map[string]string, providerID string, isSubAgent bool, token *oauth.Token, gw *oauth.GatewaySpec) (fantasy.Provider, error) {
-	var opts []anthropic.Option
+func (c *coordinator) buildAnthropicProvider(baseURL, apiKey string, headers map[string]string, providerID string, gw *oauth.GatewaySpec) (fantasy.Provider, error) {
 	var httpClient *http.Client
-	var stripAPIKey bool
-
+	key := apiKey
 	switch {
-	case providerID == string(catwalk.InferenceProviderCopilot):
-		// Copilot's Messages endpoint authenticates with a bearer token and
-		// derives billing from the X-Initiator header, which the Copilot
-		// client sets.
-		// NOTE: Prevent the SDK from picking up the API key from env.
-		os.Setenv("ANTHROPIC_API_KEY", "")
-		headers["Authorization"] = "Bearer " + apiKey
-		httpClient = copilot.NewClient(isSubAgent, c.cfg.Config().Options.Debug)
-	case token != nil:
-		// A subscription login: the OAuth access token is the credential,
-		// carried as a bearer header, with no API key at all. Sending
-		// x-api-key too would make the API answer 401. Strip the header
-		// per client instead of mutating ANTHROPIC_API_KEY in the process
-		// environment, which would break the built-in Anthropic provider.
-		stripAPIKey = true
-		headers["Authorization"] = "Bearer " + token.AccessToken
 	case strings.HasPrefix(apiKey, "Bearer "):
-		// NOTE: Prevent the SDK from picking up the API key from env.
-		os.Setenv("ANTHROPIC_API_KEY", "")
 		headers["Authorization"] = apiKey
-	case providerID == string(catwalk.InferenceProviderMiniMax) || providerID == string(catwalk.InferenceProviderMiniMaxChina):
-		// NOTE: Prevent the SDK from picking up the API key from env.
-		os.Setenv("ANTHROPIC_API_KEY", "")
+		key = ""
+	case apiKey != "" && (providerID == string(catwalk.InferenceProviderMiniMax) || providerID == string(catwalk.InferenceProviderMiniMaxChina)):
 		headers["Authorization"] = "Bearer " + apiKey
-	case apiKey != "":
-		// X-Api-Key header
-		opts = append(opts, anthropic.WithAPIKey(apiKey))
+		key = ""
 	}
+	// An explicit SDK credential preempts automatic profile lookup. The
+	// transport drops the placeholder before logging or sending a request.
+	opts := []anthropic.Option{anthropic.WithAPIKey(cmp.Or(key, "unused"))}
 
 	if len(headers) > 0 {
 		opts = append(opts, anthropic.WithHeaders(headers))
@@ -1449,47 +1353,21 @@ func (c *coordinator) buildAnthropicProvider(baseURL, apiKey string, headers map
 		opts = append(opts, anthropic.WithBaseURL(baseURL))
 	}
 
-	if httpClient == nil && c.cfg.Config().Options.Debug {
+	if c.cfg.Config().Options.Debug {
 		httpClient = log.NewHTTPClient()
 	}
 	if gw != nil {
-		gatewayToken := apiKey
-		if token != nil {
-			gatewayToken = token.AccessToken
-		}
-		adapter, err := gatewayTransport(gw, gatewayToken, c.cfg.Config().Options.Debug)
+		adapter, err := gatewayTransport(gw, apiKey, c.cfg.Config().Options.Debug)
 		if err != nil {
 			return nil, fmt.Errorf("gateway adapter for provider %s: %w", providerID, err)
 		}
 		httpClient = &http.Client{Transport: adapter}
 	}
-	if stripAPIKey {
-		if httpClient == nil {
-			httpClient = &http.Client{}
-		}
-		httpClient.Transport = stripAPIKeyTransport{base: httpClient.Transport}
-	}
-	if httpClient != nil {
-		opts = append(opts, anthropic.WithHTTPClient(httpClient))
-	}
-	return anthropic.New(opts...)
+	client := providerClient(httpClient, headers, "ANTHROPIC", "X-Api-Key", key)
+	return anthropic.New(append(opts, anthropic.WithHTTPClient(client))...)
 }
 
-type stripAPIKeyTransport struct {
-	base http.RoundTripper
-}
-
-func (t stripAPIKeyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	clone := req.Clone(req.Context())
-	clone.Header.Del("X-Api-Key")
-	base := t.base
-	if base == nil {
-		base = http.DefaultTransport
-	}
-	return base.RoundTrip(clone)
-}
-
-func (c *coordinator) buildOpenaiProvider(baseURL, apiKey string, headers map[string]string, token *oauth.Token, wireType catwalk.Type) (fantasy.Provider, error) {
+func (c *coordinator) buildOpenaiProvider(baseURL, apiKey string, headers map[string]string, wireType catwalk.Type) (fantasy.Provider, error) {
 	opts := []openai.Option{
 		openai.WithAPIKey(apiKey),
 		openai.WithUseResponsesAPI(),
@@ -1503,21 +1381,7 @@ func (c *coordinator) buildOpenaiProvider(baseURL, apiKey string, headers map[st
 	if c.cfg.Config().Options.Debug {
 		httpClient = log.NewHTTPClient()
 	}
-	if token != nil {
-		// ChatGPT OAuth: requests go through the Codex backend, which
-		// expects account headers and rejects some request fields, so
-		// they pass through the Codex transport.
-		if httpClient == nil {
-			httpClient = &http.Client{}
-		}
-		httpClient.Transport = &openaioauth.Transport{
-			Base:  httpClient.Transport,
-			Token: token,
-		}
-	}
-	if httpClient != nil {
-		opts = append(opts, openai.WithHTTPClient(httpClient))
-	}
+	opts = append(opts, openai.WithHTTPClient(providerClient(httpClient, headers, "OPENAI", "Authorization", apiKey)))
 	if len(headers) > 0 {
 		opts = append(opts, openai.WithHeaders(headers))
 	}
@@ -1527,91 +1391,51 @@ func (c *coordinator) buildOpenaiProvider(baseURL, apiKey string, headers map[st
 	return openai.New(opts...)
 }
 
-func (c *coordinator) buildOpenrouterProvider(_, apiKey string, headers map[string]string) (fantasy.Provider, error) {
-	if headers == nil {
-		headers = make(map[string]string)
-	}
-	if _, ok := headers["HTTP-Referer"]; !ok {
-		headers["HTTP-Referer"] = "https://charm.land/crush"
-	}
-	if _, ok := headers["X-Title"]; !ok {
-		headers["X-Title"] = "Crush"
-	}
+func (c *coordinator) buildOpenrouterProvider(apiKey string, headers map[string]string) (fantasy.Provider, error) {
 	opts := []openrouter.Option{
 		openrouter.WithAPIKey(apiKey),
 	}
+	var httpClient *http.Client
 	if c.cfg.Config().Options.Debug {
-		httpClient := log.NewHTTPClient()
-		opts = append(opts, openrouter.WithHTTPClient(httpClient))
+		httpClient = log.NewHTTPClient()
 	}
+	opts = append(opts, openrouter.WithHTTPClient(providerClient(httpClient, headers, "OPENAI", "Authorization", apiKey)))
 	if len(headers) > 0 {
 		opts = append(opts, openrouter.WithHeaders(headers))
 	}
 	return openrouter.New(opts...)
 }
 
-func (c *coordinator) buildVercelProvider(_, apiKey string, headers map[string]string) (fantasy.Provider, error) {
+func (c *coordinator) buildVercelProvider(baseURL, apiKey string, headers map[string]string) (fantasy.Provider, error) {
 	opts := []vercel.Option{
+		vercel.WithBaseURL(baseURL),
 		vercel.WithAPIKey(apiKey),
 	}
+	var httpClient *http.Client
 	if c.cfg.Config().Options.Debug {
-		httpClient := log.NewHTTPClient()
-		opts = append(opts, vercel.WithHTTPClient(httpClient))
+		httpClient = log.NewHTTPClient()
 	}
+	opts = append(opts, vercel.WithHTTPClient(providerClient(httpClient, headers, "OPENAI", "Authorization", apiKey)))
 	if len(headers) > 0 {
 		opts = append(opts, vercel.WithHeaders(headers))
 	}
 	return vercel.New(opts...)
 }
 
-func (c *coordinator) buildOpenaiCompatProvider(baseURL, apiKey string, headers map[string]string, extraBody map[string]any, providerID string, isSubAgent bool, wireType catwalk.Type) (fantasy.Provider, error) {
+func (c *coordinator) buildOpenaiCompatProvider(baseURL, apiKey string, headers map[string]string, extraBody map[string]any, wireType catwalk.Type) (fantasy.Provider, error) {
 	opts := []openaicompat.Option{
 		openaicompat.WithBaseURL(baseURL),
 		openaicompat.WithAPIKey(apiKey),
 	}
 
-	// Set HTTP client based on provider and debug mode.
 	var httpClient *http.Client
-	// Gateway providers route per model between chat completions and the
-	// responses API based on the model's catwalk type.
-	responsesFunc := func(string) bool { return wireType == catwalk.TypeResponses }
-	switch providerID {
-	case string(catwalk.InferenceProviderCopilot):
-		opts = append(
-			opts,
-			openaicompat.WithUseResponsesAPI(),
-			openaicompat.WithResponsesAPIFunc(responsesFunc),
-		)
-		httpClient = copilot.NewClient(isSubAgent, c.cfg.Config().Options.Debug)
-
-	case string(catwalk.InferenceProviderOpenCodeGo), string(catwalk.InferenceProviderOpenCodeZen):
-		opts = append(
-			opts,
-			openaicompat.WithUseResponsesAPI(),
-			openaicompat.WithResponsesAPIFunc(responsesFunc),
-		)
-
-	case hyper.Name:
-		// Hyper may route requests through a Prism model; capture the
-		// router headers so the UI can show which model answered.
-		opts = append(
-			opts,
-			openaicompat.WithLanguageModelOptions(
-				openai.WithLanguageModelHeaderFunc(hyper.HeaderFunc),
-			),
-			// Hyper supports both Brotli and GZip for compressed requests.
-			openaicompat.WithRequestCompression(
-				openaicompat.EncodingBrotli,
-				openaicompat.EncodingGzip,
-			),
-		)
+	if wireType == catwalk.TypeResponses {
+		opts = append(opts, openaicompat.WithUseResponsesAPI(), openaicompat.WithResponsesAPIFunc(func(string) bool { return true }))
 	}
-	if httpClient == nil && c.cfg.Config().Options.Debug {
+	if c.cfg.Config().Options.Debug {
 		httpClient = log.NewHTTPClient()
 	}
-	if httpClient != nil {
-		opts = append(opts, openaicompat.WithHTTPClient(httpClient))
-	}
+	opts = append(opts, openaicompat.WithHTTPClient(providerClient(httpClient, headers, "OPENAI", "Authorization", apiKey)))
 
 	if len(headers) > 0 {
 		opts = append(opts, openaicompat.WithHeaders(headers))
@@ -1630,10 +1454,11 @@ func (c *coordinator) buildAzureProvider(baseURL, apiKey string, headers map[str
 		azure.WithAPIKey(apiKey),
 		azure.WithUseResponsesAPI(),
 	}
+	var httpClient *http.Client
 	if c.cfg.Config().Options.Debug {
-		httpClient := log.NewHTTPClient()
-		opts = append(opts, azure.WithHTTPClient(httpClient))
+		httpClient = log.NewHTTPClient()
 	}
+	opts = append(opts, azure.WithHTTPClient(providerClient(httpClient, headers, "OPENAI", "Api-Key", apiKey)))
 	if options == nil {
 		options = make(map[string]string)
 	}
@@ -1677,28 +1502,30 @@ func (c *coordinator) buildBedrockProvider(apiKey string, headers map[string]str
 }
 
 func (c *coordinator) buildGoogleProvider(baseURL, apiKey string, headers map[string]string, providerCfg config.ProviderConfig) (fantasy.Provider, error) {
+	// Gemini requires a non-empty SDK key or inherits an unrelated key from
+	// the environment. For keyless gateways the transport removes the stub.
+	for name, value := range headers {
+		if strings.EqualFold(name, "X-Goog-Api-Key") {
+			apiKey = value
+		}
+	}
 	opts := []google.Option{
 		google.WithBaseURL(baseURL),
-		google.WithGeminiAPIKey(apiKey),
+		google.WithGeminiAPIKey(cmp.Or(apiKey, "unused")),
 	}
 	var httpClient *http.Client
 	if c.cfg.Config().Options.Debug {
 		httpClient = log.NewHTTPClient()
 	}
 	if providerCfg.Gateway != nil {
-		token := apiKey
-		if providerCfg.OAuthToken != nil {
-			token = providerCfg.OAuthToken.AccessToken
-		}
-		adapter, err := gatewayTransport(providerCfg.Gateway, token, c.cfg.Config().Options.Debug)
+		adapter, err := gatewayTransport(providerCfg.Gateway, apiKey, c.cfg.Config().Options.Debug)
 		if err != nil {
 			return nil, fmt.Errorf("gateway adapter for provider %s: %w", providerCfg.ID, err)
 		}
 		httpClient = &http.Client{Transport: adapter}
 	}
-	if httpClient != nil {
-		opts = append(opts, google.WithHTTPClient(httpClient))
-	}
+	client := providerClient(httpClient, headers, "GOOGLE", "X-Goog-Api-Key", apiKey)
+	opts = append(opts, google.WithHTTPClient(client))
 	if len(headers) > 0 {
 		opts = append(opts, google.WithHeaders(headers))
 	}
@@ -1744,7 +1571,7 @@ func (c *coordinator) isAnthropicThinking(model config.SelectedModel) bool {
 	return err == nil && opts.Thinking != nil
 }
 
-func (c *coordinator) buildProvider(providerCfg config.ProviderConfig, model config.SelectedModel, isSubAgent bool, wireType catwalk.Type) (fantasy.Provider, error) {
+func (c *coordinator) buildProvider(providerCfg config.ProviderConfig, model config.SelectedModel, wireType catwalk.Type) (fantasy.Provider, error) {
 	wireType = config.NormalizeProviderType(wireType)
 	headers := maps.Clone(providerCfg.ExtraHeaders)
 	if headers == nil {
@@ -1760,8 +1587,17 @@ func (c *coordinator) buildProvider(providerCfg config.ProviderConfig, model con
 		}
 	}
 
-	apiKey, _ := c.cfg.Resolve(providerCfg.APIKey)
-	baseURL, _ := c.cfg.Resolve(providerCfg.BaseURL)
+	apiKey, err := c.cfg.Resolve(providerCfg.APIKey)
+	if err != nil {
+		return nil, fmt.Errorf("resolving API key for %s: %w", providerCfg.ID, err)
+	}
+	baseURL, err := c.cfg.Resolve(providerCfg.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("resolving endpoint for %s: %w", providerCfg.ID, err)
+	}
+	if providerCfg.BaseURL != "" && strings.TrimSpace(baseURL) == "" {
+		return nil, fmt.Errorf("empty API endpoint for %s", providerCfg.ID)
+	}
 
 	switch providerCfg.ID {
 	case string(catwalk.InferenceProviderBedrock), string(catwalk.InferenceProviderBedrockEurope):
@@ -1771,81 +1607,42 @@ func (c *coordinator) buildProvider(providerCfg config.ProviderConfig, model con
 	case string(catwalk.InferenceProviderVertexAI):
 		return c.buildGoogleVertexProvider(headers, providerCfg.ExtraParams)
 	case string(catwalk.InferenceProviderGemini):
+		// Fantasy redirects these model names to Vertex without using baseURL.
+		if strings.Contains(model.Model, "anthropic") || strings.Contains(model.Model, "claude") {
+			return nil, fmt.Errorf("Gemini SDK cannot use the configured endpoint for model %q; configure a compatible provider type under a custom provider ID", model.Model)
+		}
 		return c.buildGoogleProvider(baseURL, apiKey, headers, providerCfg)
 	case string(catwalk.InferenceProviderOpenRouter):
-		return c.buildOpenrouterProvider(baseURL, apiKey, headers)
+		// The OpenRouter SDK hardcodes its endpoint. Custom gateways use
+		// the configured wire format and URL below.
+		if strings.TrimRight(baseURL, "/") == openrouter.DefaultURL && strings.TrimRight(providerCfg.BaseURL, "/") == openrouter.DefaultURL {
+			return c.buildOpenrouterProvider(apiKey, headers)
+		}
 	case string(catwalk.InferenceProviderVercel):
 		return c.buildVercelProvider(baseURL, apiKey, headers)
-	case string(catwalk.InferenceProviderCopilot),
-		string(catwalk.InferenceProviderOpenCodeGo), string(catwalk.InferenceProviderOpenCodeZen):
-		// Messages models on the OpenCode gateways are served by the
-		// Anthropic Messages API at the endpoint root, without the /v1
-		// prefix the chat completions and responses endpoints use.
-		if wireType == catwalk.TypeMessages {
-			baseURL = strings.TrimSuffix(baseURL, "/v1")
-			return c.buildAnthropicProvider(baseURL, apiKey, headers, providerCfg.ID, isSubAgent, nil, providerCfg.Gateway)
+	case string(catwalk.InferenceProviderOpenCodeGo), string(catwalk.InferenceProviderOpenCodeZen):
+		if wireType != catwalk.TypeMessages {
+			return c.buildOpenaiCompatProvider(baseURL, apiKey, headers, providerCfg.ExtraBody, wireType)
 		}
-		return c.buildOpenaiCompatProvider(baseURL, apiKey, headers, providerCfg.ExtraBody, providerCfg.ID, isSubAgent, wireType)
 	case string(catwalk.InferenceProviderOpenAI):
-		// A ChatGPT login is the provider's single credential: every
-		// request goes through the Codex backend with the OAuth token.
-		token := providerCfg.OAuthToken
-		if token != nil {
-			baseURL = openaioauth.CodexBaseURL
-			apiKey = token.AccessToken
-			headers["originator"] = "crush"
-			if token.AccountID != "" {
-				headers["chatgpt-account-id"] = token.AccountID
-			}
-		}
-		return c.buildOpenaiProvider(baseURL, apiKey, headers, token, wireType)
+		return c.buildOpenaiProvider(baseURL, apiKey, headers, wireType)
 	}
 
 	switch wireType {
 	case catwalk.TypeMessages:
-		// A provider that declares its own OAuth flow authenticates with the
-		// login's bearer token rather than an API key; Claude Pro and Max
-		// subscriptions work this way.
-		var token *oauth.Token
-		if providerCfg.UsesOAuth() {
-			token = providerCfg.OAuthToken
-		}
-		return c.buildAnthropicProvider(baseURL, apiKey, headers, providerCfg.ID, isSubAgent, token, providerCfg.Gateway)
+		return c.buildAnthropicProvider(baseURL, apiKey, headers, providerCfg.ID, providerCfg.Gateway)
 	case catwalk.TypeResponses:
-		return c.buildOpenaiProvider(baseURL, apiKey, headers, providerCfg.OAuthToken, wireType)
-	case catwalk.TypeCompletions, catwalk.Type(hyper.Name):
-		// Hyper's provider advertises its own type rather than a wire
-		// type; it speaks chat completions.
-		switch providerCfg.ID {
-		case hyper.Name:
-			baseURL = hyper.BaseURL() + "/v1"
-			headers["x-crush-id"] = event.GetID()
-		case string(catwalk.InferenceProviderZAI):
-			if providerCfg.ExtraBody == nil {
-				providerCfg.ExtraBody = map[string]any{}
-			}
-			providerCfg.ExtraBody["tool_stream"] = true
-		}
-		return c.buildOpenaiCompatProvider(baseURL, apiKey, headers, providerCfg.ExtraBody, providerCfg.ID, isSubAgent, wireType)
+		return c.buildOpenaiProvider(baseURL, apiKey, headers, wireType)
+	case catwalk.TypeCompletions:
+		return c.buildOpenaiCompatProvider(baseURL, apiKey, headers, providerCfg.ExtraBody, wireType)
 	default:
 		// Known custom providers (litellm, llamacpp, lmstudio, ollama,
 		// omlx) are openai-compat under the hood.
 		if discover.IsKnownCustomProvider(string(providerCfg.Type)) {
-			return c.buildOpenaiCompatProvider(baseURL, apiKey, headers, providerCfg.ExtraBody, providerCfg.ID, isSubAgent, wireType)
+			return c.buildOpenaiCompatProvider(baseURL, apiKey, headers, providerCfg.ExtraBody, wireType)
 		}
 		return nil, fmt.Errorf("provider type not supported: %q", providerCfg.Type)
 	}
-}
-
-func isExactoSupported(modelID string) bool {
-	supportedModels := []string{
-		"moonshotai/kimi-k2-0905",
-		"deepseek/deepseek-v3.1-terminus",
-		"z-ai/glm-4.6",
-		"openai/gpt-oss-120b",
-		"qwen/qwen3-coder",
-	}
-	return slices.Contains(supportedModels, modelID)
 }
 
 // BeginAccepted reserves an accept slot for sessionID on the active
@@ -1877,7 +1674,6 @@ func (c *coordinator) Cancel(sessionID string) {
 func (c *coordinator) CancelAll() {
 	c.currentAgent().CancelAll()
 	c.stopAllDispatched(stopForShutdown, 5*time.Second)
-	c.stopBackgroundRefreshes(backgroundRefreshShutdownWait)
 }
 
 func (c *coordinator) ClearQueue(sessionID string) {
@@ -1914,13 +1710,6 @@ func (c *coordinator) Model() Model {
 }
 
 func (c *coordinator) UpdateModels(ctx context.Context) error {
-	// A ChatGPT or Grok login without its model catalog — the fetch at
-	// login failed, or the credentials predate it — would leave the
-	// models dialog's subscription section empty. Fill it in lazily; the
-	// guards make this a no-op once a catalog exists.
-	c.cfg.RefetchOpenAIChatGPTModels(ctx)
-	c.cfg.RefetchGrokModels(ctx)
-
 	// Callers may have changed a credential in place.
 	if err := c.rebuildModels(ctx); err != nil {
 		return err
@@ -1971,14 +1760,9 @@ func (c *coordinator) Summarize(ctx context.Context, sessionID, instructions str
 		return errModelProviderNotConfigured
 	}
 
-	if err := c.refreshTokenIfExpired(ctx, providerCfg); err != nil {
-		slog.Error("Failed to refresh OAuth2 token before summarize. Proceeding with existing token.", "error", err)
-	}
-
 	// Auth failures during summarize flow through fantasy's OnAuthRefresh,
 	// the same path used by regular turns.
 	opts := getProviderOptions(model, providerCfg)
-	injectOpenrouterSessionID(opts, sessionID)
 	return agent.Summarize(ctx, sessionID, model, instructions, opts, c.makeAuthRefreshCallback(providerCfg))
 }
 
@@ -1994,11 +1778,7 @@ func (c *coordinator) SummarizePreview(ctx context.Context, sessionID, instructi
 	if !ok {
 		return compaction.Preview{}, errModelProviderNotConfigured
 	}
-	if err := c.refreshTokenIfExpired(ctx, providerCfg); err != nil {
-		slog.Error("Failed to refresh OAuth2 token before summarize preview. Proceeding with existing token.", "error", err)
-	}
 	opts := getProviderOptions(model, providerCfg)
-	injectOpenrouterSessionID(opts, sessionID)
 	return agent.SummarizePreview(ctx, sessionID, model, instructions, opts, c.makeAuthRefreshCallback(providerCfg))
 }
 
@@ -2027,240 +1807,8 @@ func (c *coordinator) GenerateTitle(ctx context.Context, sessionID, prompt strin
 	agent.GenerateTitle(ctx, sessionID, prompt)
 }
 
-// refreshTokenIfExpired brings the OAuth credential up to date before a
-// turn uses it.
-//
-// It reconciles with disk first, then renews: early and in the background
-// when the token is merely nearing its deadline, and inline only once it
-// has crossed it.
-//
-// Every outcome is logged. A turn that should have refreshed and did not
-// looks exactly like one that had nothing to do, so without the skip line
-// there is no way to tell a broken expiry check from a healthy token.
-func (c *coordinator) refreshTokenIfExpired(ctx context.Context, providerCfg config.ProviderConfig) error {
-	if providerCfg.OAuthToken == nil {
-		return nil
-	}
-
-	// Disk is the authority on which credential is current, since a peer
-	// may have rotated ours away while this session sat idle. Reconcile
-	// before judging expiry so the decision is made against the live
-	// token rather than against a snapshot from hours ago.
-	if adopted, err := c.cfg.AdoptNewerDiskToken(config.ScopeGlobal, providerCfg.ID); err != nil {
-		slog.Warn("Failed to reconcile the OAuth token with disk",
-			"provider", providerCfg.ID, "error", err)
-	} else if adopted {
-		if current, ok := c.cfg.Config().Providers.Get(providerCfg.ID); ok {
-			providerCfg = current
-		}
-		if err := c.rebuildModels(ctx); err != nil {
-			return err
-		}
-	}
-
-	token := providerCfg.OAuthToken
-	if token.IsExpired() {
-		slog.Info("OAuth token expired, refreshing before the turn",
-			"provider", providerCfg.ID,
-			"refresh_token", token.Fingerprint(),
-			"expires_in_s", token.ExpiresInSeconds())
-		return c.refreshOAuth2Token(ctx, providerCfg)
-	}
-
-	if token.ShouldRefreshAhead() {
-		c.refreshOAuth2TokenAhead(ctx, providerCfg)
-		return nil
-	}
-
-	slog.Debug("OAuth token still valid, not refreshing",
-		"provider", providerCfg.ID,
-		"refresh_token", token.Fingerprint(),
-		"expires_in_s", token.ExpiresInSeconds())
-	return nil
-}
-
-// refreshOAuth2TokenAhead renews a credential that is nearing its deadline
-// without making the turn wait for it. The current token is still good, so
-// a failure here costs nothing: the turn proceeds, and if the renewal never
-// lands the inline path picks it up once the token actually expires.
-//
-// The work is detached from the turn's context so that finishing or
-// cancelling the turn does not abort an exchange already in flight, since
-// abandoning one halfway is how a rotated token gets lost. At most one
-// renewal per provider runs at a time, none start once shutdown has begun,
-// and shutdown waits for the ones running to save their result.
-func (c *coordinator) refreshOAuth2TokenAhead(ctx context.Context, providerCfg config.ProviderConfig) {
-	c.bgRefreshMu.Lock()
-	if c.bgRefreshClosed || c.bgRefreshInFlight[providerCfg.ID] {
-		c.bgRefreshMu.Unlock()
-		return
-	}
-	if c.bgRefreshInFlight == nil {
-		c.bgRefreshInFlight = make(map[string]bool)
-	}
-	if c.bgRefreshCtx == nil {
-		c.bgRefreshCtx, c.bgRefreshCancel = context.WithCancel(context.Background())
-	}
-	shutdownCtx := c.bgRefreshCtx
-	c.bgRefreshInFlight[providerCfg.ID] = true
-	c.bgRefreshes.Add(1)
-	c.bgRefreshMu.Unlock()
-
-	token := providerCfg.OAuthToken
-	slog.Info("OAuth token nearing expiry, refreshing ahead of the turn",
-		"provider", providerCfg.ID,
-		"refresh_token", token.Fingerprint(),
-		"expires_in_s", token.ExpiresInSeconds())
-
-	// Detached from the turn, but cancelled when shutdown begins. The store
-	// checks this context while waiting for the refresh lock and right
-	// before the exchange; once an exchange has started it runs to
-	// completion regardless, and shutdown waits for it.
-	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), aheadRefreshTimeout)
-	stopOnShutdown := context.AfterFunc(shutdownCtx, cancel)
-	go func() {
-		defer func() {
-			stopOnShutdown()
-			cancel()
-			c.bgRefreshMu.Lock()
-			delete(c.bgRefreshInFlight, providerCfg.ID)
-			c.bgRefreshMu.Unlock()
-			c.bgRefreshes.Done()
-		}()
-		refresh := c.refreshAhead
-		if refresh == nil {
-			refresh = func(ctx context.Context, providerID string) error {
-				return c.cfg.RefreshOAuthToken(ctx, config.ScopeGlobal, providerID)
-			}
-		}
-		if err := refresh(detached, providerCfg.ID); err != nil {
-			slog.Warn("Ahead-of-time OAuth refresh failed; continuing with the current token",
-				"provider", providerCfg.ID, "error", err)
-			return
-		}
-		// Rebuild only when the credential actually changed. A refresh
-		// that found the token just issued leaves it as it was.
-		if live, ok := c.cfg.Config().Providers.Get(providerCfg.ID); ok &&
-			live.OAuthToken != nil && live.OAuthToken.AccessToken == token.AccessToken {
-			return
-		}
-		if err := c.rebuildModels(detached); err != nil {
-			slog.Warn("Failed to rebuild models after ahead-of-time OAuth refresh",
-				"provider", providerCfg.ID, "error", err)
-		}
-	}()
-}
-
-// stopBackgroundRefreshes stops new ahead-of-time OAuth renewals from
-// starting, cancels those that have not reached the provider yet, and
-// waits up to timeout for those whose exchange is in flight. An exchange that
-// has reached the provider has already retired the refresh token it
-// spent, so exiting before its replacement is saved would leave the next
-// start holding a credential the provider has forgotten.
-func (c *coordinator) stopBackgroundRefreshes(timeout time.Duration) {
-	c.bgRefreshMu.Lock()
-	c.bgRefreshClosed = true
-	if c.bgRefreshCancel != nil {
-		c.bgRefreshCancel()
-	}
-	c.bgRefreshMu.Unlock()
-
-	done := make(chan struct{})
-	go func() {
-		c.bgRefreshes.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(timeout):
-		slog.Warn("Shutting down with an OAuth refresh still in flight", "waited", timeout)
-	}
-}
-
-// retryAfterUnauthorized attempts to refresh credentials after an auth error
-// and returns nil if the request should be retried. For OAuth providers whose
-// refresh token is revoked, and for Bedrock providers whose AWS SSO session
-// has expired, it triggers interactive re-authentication and blocks until the
-// user completes it (or the context is cancelled).
-//
-// rejected is the OAuth token the refused request was sent with, if known.
-func (c *coordinator) retryAfterUnauthorized(ctx context.Context, providerCfg config.ProviderConfig, rejected *oauth.Token) error {
-	switch {
-	case providerCfg.OAuthToken != nil:
-		slog.Debug("Received 401. Refreshing token and retrying", "provider", providerCfg.ID)
-		if err := c.refreshRejectedOAuth2Token(ctx, providerCfg, rejected); err != nil {
-			// If the refresh token was revoked, trigger interactive
-			// re-auth and wait for the user to complete it.
-			var exchangeErr *oauth.TokenExchangeError
-			if errors.As(err, &exchangeErr) && exchangeErr.IsRefreshTokenRevoked() {
-				// A rejected exchange also happens when a peer rotated
-				// the family and its replacement had not reached disk
-				// yet, which is indistinguishable from revocation here.
-				// Look once more before spending the user's attention.
-				if adopted, adoptErr := c.cfg.AdoptPeerRefreshedToken(ctx, config.ScopeGlobal, providerCfg.ID); adoptErr != nil {
-					slog.Warn("Failed to look for a token refreshed by another session",
-						"provider", providerCfg.ID, "error", adoptErr)
-				} else if adopted {
-					return c.rebuildModels(ctx)
-				}
-				if c.notify != nil {
-					slog.Info("Refresh token revoked, waiting for re-authentication", "provider", providerCfg.ID)
-					c.notify.Publish(pubsub.CreatedEvent, notify.Notification{
-						Type:       notify.TypeReAuthenticate,
-						ProviderID: providerCfg.ID,
-					})
-					return c.waitForInteractiveReauth(ctx, providerCfg.ID)
-				}
-			}
-			return err
-		}
-		return nil
-	case providerCfg.AWSAuthRefresh != "":
-		return c.refreshAWSCredentials(ctx, providerCfg)
-	case strings.Contains(providerCfg.APIKeyTemplate, "$"):
-		slog.Debug("Received 401. Refreshing API Key template and retrying", "provider", providerCfg.ID)
-		return c.refreshApiKeyTemplate(ctx, providerCfg)
-	default:
-		return nil
-	}
-}
-
-// errNoInteractiveAuth is returned by an OnAuthRefresh callback when a
-// provider needs interactive re-authentication but no notifier is available
-// to drive it (e.g. headless runs). Returning it surfaces the original auth
-// error rather than retrying.
+// AWS SSO needs a notifier to report refresh progress.
 var errNoInteractiveAuth = errors.New("interactive authentication unavailable")
-
-// waitForInteractiveReauth blocks until interactive re-authentication for the
-// provider completes (signalled via SignalAuthComplete) or the context is
-// cancelled, then rebuilds models so the next attempt picks up fresh
-// credentials. Returns nil when the caller should retry.
-func (c *coordinator) waitForInteractiveReauth(ctx context.Context, providerID string) error {
-	// Use a detached context with a generous timeout so the wait survives
-	// agent run cancellation. The user needs time to complete browser-based
-	// authentication.
-	waitCtx, waitCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-	defer waitCancel()
-	slog.Info("Blocking on WaitForTokenChange", "provider", providerID)
-	if waitErr := c.cfg.WaitForTokenChange(waitCtx, providerID); waitErr != nil {
-		slog.Info("WaitForTokenChange returned error", "provider", providerID, "error", waitErr)
-		return waitErr
-	}
-	// If the original context was cancelled during the wait, fantasy's retry
-	// would fail immediately, so surface the cancellation instead.
-	if ctx.Err() != nil {
-		slog.Warn("Original context cancelled during auth wait, cannot retry",
-			"provider", providerID, "ctx_err", ctx.Err())
-		return ctx.Err()
-	}
-	// Rebuild models so ModelProvider picks up the fresh credentials.
-	if updateErr := c.rebuildModels(waitCtx); updateErr != nil {
-		slog.Error("Failed to update models after re-authentication", "error", updateErr)
-		return updateErr
-	}
-	slog.Info("Models updated, returning nil to retry", "provider", providerID)
-	return nil
-}
 
 // isUnauthorized reports whether err is an HTTP 401 from a provider.
 func isUnauthorized(err error) bool {
@@ -2268,69 +1816,21 @@ func isUnauthorized(err error) bool {
 	return errors.As(err, &providerErr) && providerErr.StatusCode == http.StatusUnauthorized
 }
 
-// makeAuthRefreshCallback returns an OnAuthRefresh callback for fantasy that
-// delegates to the coordinator's existing credential refresh logic. Returns
-// nil if no refresh mechanism is configured for the provider.
+// Only explicitly configured credentials can trigger a retry. Rebuilding
+// resolves the original API key template without storing its expanded value.
 func (c *coordinator) makeAuthRefreshCallback(providerCfg config.ProviderConfig) func(context.Context, *fantasy.ProviderError) error {
-	if providerCfg.OAuthToken == nil &&
-		!strings.Contains(providerCfg.APIKeyTemplate, "$") &&
-		providerCfg.AWSAuthRefresh == "" {
-		return nil
+	bedrock := providerCfg.ID == string(catwalk.InferenceProviderBedrock) || providerCfg.ID == string(catwalk.InferenceProviderBedrockEurope)
+	if bedrock && providerCfg.AWSAuthRefresh != "" {
+		return func(ctx context.Context, _ *fantasy.ProviderError) error {
+			return c.refreshAWSCredentials(ctx, providerCfg)
+		}
 	}
-	// The callback is built just before the request goes out, so the live
-	// token now is the one a 401 will have refused. Remembering it lets a
-	// burst of refusals renew once instead of once each.
-	var rejected *oauth.Token
-	if live, ok := c.cfg.Config().Providers.Get(providerCfg.ID); ok {
-		rejected = live.OAuthToken
+	if strings.Contains(providerCfg.APIKeyTemplate, "$") {
+		return func(ctx context.Context, _ *fantasy.ProviderError) error {
+			return c.rebuildModels(ctx)
+		}
 	}
-	return func(ctx context.Context, _ *fantasy.ProviderError) error {
-		return c.retryAfterUnauthorized(ctx, providerCfg, rejected)
-	}
-}
-
-// refreshOAuth2Token renews an expired OAuth credential and rebuilds the
-// models so the next request carries it.
-func (c *coordinator) refreshOAuth2Token(ctx context.Context, providerCfg config.ProviderConfig) error {
-	if err := c.cfg.RefreshOAuthToken(ctx, config.ScopeGlobal, providerCfg.ID); err != nil {
-		slog.Error("Failed to refresh expired OAuth token", "provider", providerCfg.ID, "error", err)
-		return err
-	}
-	return c.rebuildModels(ctx)
-}
-
-// refreshRejectedOAuth2Token renews an OAuth credential the provider just
-// refused, unless it was already replaced since, and rebuilds the models.
-func (c *coordinator) refreshRejectedOAuth2Token(ctx context.Context, providerCfg config.ProviderConfig, rejected *oauth.Token) error {
-	if err := c.cfg.RefreshRejectedOAuthToken(ctx, config.ScopeGlobal, providerCfg.ID, rejected); err != nil {
-		slog.Error("Failed to refresh OAuth token after 401 error", "provider", providerCfg.ID, "error", err)
-		return err
-	}
-	return c.rebuildModels(ctx)
-}
-
-func (c *coordinator) refreshApiKeyTemplate(ctx context.Context, providerCfg config.ProviderConfig) error {
-	newAPIKey, err := c.cfg.Resolve(providerCfg.APIKeyTemplate)
-	if err != nil {
-		slog.Error("Failed to re-resolve API key after 401 error", "provider", providerCfg.ID, "error", err)
-		return err
-	}
-
-	providerCfg.APIKey = newAPIKey
-	c.cfg.Config().Providers.Set(providerCfg.ID, providerCfg)
-	return c.rebuildModels(ctx)
-}
-
-// askToSignInAgain asks the user to sign in again when an OAuth credential
-// is still refused after the refresh-and-retry.
-func (c *coordinator) askToSignInAgain(err error, model Model) {
-	if err == nil || !isUnauthorized(err) || c.notify == nil || !model.OAuth {
-		return
-	}
-	c.notify.Publish(pubsub.CreatedEvent, notify.Notification{
-		Type:       notify.TypeReAuthenticate,
-		ProviderID: model.ModelCfg.Provider,
-	})
+	return nil
 }
 
 // subAgentParams holds the parameters for running a subagent.
@@ -2375,7 +1875,6 @@ func (c *coordinator) subAgentCall(agent SessionAgent, sessionID, prompt string)
 	}
 
 	opts := getProviderOptions(model, providerCfg)
-	injectOpenrouterSessionID(opts, sessionID)
 
 	return SessionAgentCall{
 		SessionID:        sessionID,
@@ -2417,7 +1916,6 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 	done := c.trackSubSession(session.ID)
 	result, err := params.Agent.Run(ctx, call)
 	done()
-	c.askToSignInAgain(err, call.Model)
 	if err != nil {
 		return fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to generate response: %s", err)), nil
 	}

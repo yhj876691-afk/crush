@@ -36,7 +36,7 @@ func TestConfigProviderKeyRequestStringRoundTrip(t *testing.T) {
 	require.Equal(t, "sk-test-123", s)
 }
 
-func TestConfigProviderKeyRequestOAuthRoundTrip(t *testing.T) {
+func TestConfigProviderKeyRequestRejectsOAuth(t *testing.T) {
 	t.Parallel()
 
 	tok := &oauth.Token{
@@ -62,10 +62,8 @@ func TestConfigProviderKeyRequestOAuthRoundTrip(t *testing.T) {
 	require.Equal(t, proto.APIKeyKindOAuth, got.Kind)
 
 	decoded, err := got.DecodeAPIKey()
-	require.NoError(t, err)
-	gotTok, ok := decoded.(*oauth.Token)
-	require.True(t, ok, "expected *oauth.Token, got %T", decoded)
-	require.Equal(t, tok, gotTok)
+	require.Error(t, err)
+	require.Nil(t, decoded)
 }
 
 func TestConfigProviderKeyRequestUnknownKind(t *testing.T) {

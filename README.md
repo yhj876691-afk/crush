@@ -1,144 +1,82 @@
 # Crush
 
-<p align="center">
-    <a href="https://stuff.charm.sh/crush/charm-crush.png"><img width="450" alt="Charm Crush Logo" src="https://github.com/user-attachments/assets/cf8ca3ce-8b02-43f0-9d0f-5a331488da4b" /></a><br />
-    <a href="https://github.com/charmbracelet/crush/releases"><img src="https://img.shields.io/github/release/charmbracelet/crush" alt="Latest Release"></a>
-    <a href="https://github.com/charmbracelet/crush/actions"><img src="https://github.com/charmbracelet/crush/actions/workflows/build.yml/badge.svg" alt="Build Status"></a>
-</p>
+Crush 是一款 Windows 终端 AI 编程助手。模型列表、模型名称、API 地址与凭据均由用户在本机配置；Crush 不会替你登录模型平台或下载模型目录。
 
-<p align="center">Your new coding bestie, now available in your favourite terminal.<br />Your tools, your code, and your workflows, wired into your LLM of choice.</p>
-<p align="center">终端里的编程新搭档，<br />无缝接入你的工具、代码与工作流，全面兼容主流 LLM 模型。</p>
+Crush is a terminal AI coding assistant for Windows. Models, API endpoints and credentials are configured locally by the user. Crush does not sign in to model platforms or download model catalogs.
 
-<p align="center"><img width="800" alt="Crush Demo" src="https://github.com/user-attachments/assets/58280caf-851b-470a-b6f7-d5c4ea8a1968" /></p>
+## 功能 / Features
 
-## Features
+- 保留 Crush 的终端界面、会话与本机历史记录 / Original terminal interface, sessions and local conversation history
+- 支持 OpenAI、Anthropic 和兼容 API 的自定义模型 / User-configured models on OpenAI, Anthropic and compatible APIs
+- 文件编辑、Shell、LSP 和 MCP 工具 / File editing, shell, LSP and MCP tools
+- 支持项目级和全局 `crush.json` 或 `crushrc` 配置 / Project and global `crush.json` or `crushrc` configuration
 
-- **Multi-Model:** choose from a wide range of LLMs or add your own via OpenAI-
-  or Anthropic-compatible APIs
-- **Flexible:** switch LLMs mid-session while preserving context
-- **Session-Based:** maintain multiple work sessions and contexts per project
-- **LSP-Enhanced:** Crush uses LSPs for additional context, just like you do
-- **Extensible:** add capabilities via MCPs (`http`, `stdio`, and `sse`)
-- **Channel-Ready:** MCP servers can push real-time events into your session via
-  [Claude Channels](https://code.claude.com/docs/en/channels-reference) — CI
-  failures, webhooks, and more, acting on them without you typing a thing
-- **Works Everywhere:** first-class support in every terminal on macOS, Linux,
-  Windows (PowerShell and WSL), Android, FreeBSD, OpenBSD, and NetBSD
-- **Industrial Grade:** built on the Charm ecosystem, powering 40k+
-  applications, from leading open source projects to business-critical
-  infrastructure
+## Windows 配置自定义模型 / Configure a custom model
 
-## Installation
+在项目根目录创建 `crush.json`，或在 `%USERPROFILE%\.config\crush\crush.json` 创建全局配置：
 
-```bash
-# Homebrew
-brew install charmbracelet/tap/crush
+Create `crush.json` in your project directory, or place a global file at `%USERPROFILE%\.config\crush\crush.json`:
 
-# NPM (macOS, Linux, and Windows)
-npm install -g @charmland/crush
-
-# Arch Linux (btw)
-yay -S crush
-
-# Windows (Winget)
-winget install charmbracelet.crush
-
-# FreeBSD
-pkg install crush
-
-# Go
-go install github.com/charmbracelet/crush@latest
+```json
+{
+  "providers": {
+    "my-api": {
+      "type": "completions",
+      "base_url": "https://api.example.com/v1",
+      "api_key": "$MODEL_API_KEY",
+      "models": [
+        {
+          "id": "my-model",
+          "name": "My Model",
+          "context_window": 128000,
+          "default_max_tokens": 8192
+        }
+      ]
+    }
+  },
+  "models": {
+    "large": { "provider": "my-api", "model": "my-model" },
+    "small": { "provider": "my-api", "model": "my-model" }
+  }
+}
 ```
 
-Nix, Debian/Ubuntu, Fedora/RHEL, Scoop, FreeBSD, binaries, and more are covered
-in the [installation guide](https://crush.charm.land/installation).
+在 Windows 的环境变量中设置 `MODEL_API_KEY`，再运行：
 
-> [!WARNING]
-> Productivity may increase when using Crush and you may find
-> yourself nerd sniped when first using the application. If the symptoms
-> persist, join the [Slack][slack] or [Discord][discord] and nerd snipe the rest
-> of us.
+Set the `MODEL_API_KEY` environment variable in Windows, then run:
 
-## Getting Started
+```powershell
+crush
+```
 
-The quickest way to get started is to choose a [Hyper][hyper] model from the
-little model picker. Follow the steps to authenticate and you're ready to go.
+`type` 支持 `completions`（OpenAI 兼容）、`responses`（OpenAI Responses API）和 `messages`（Anthropic 兼容）。每个模型必须在配置中的 `models` 数组里列出。Crush 不会从网络获取或追加模型。
 
-<p><a href="https://hyper.charm.land"><img width="340" height="200" alt="Charm Hyper" src="https://github.com/user-attachments/assets/50875289-7992-454d-9f14-9f790413fb5e" /></a></p>
+Provider types are `completions` (OpenAI compatible), `responses` (OpenAI Responses API), and `messages` (Anthropic compatible). List every model explicitly in the provider's `models` array; Crush will not fetch or append models from a network catalog.
 
-[Hyper][hyper], from Charm, is the official model provider for Crush. It’s built
-on open-weight models and is optimized for Crush, with an emphasis on
-high-quality inference. There are subscription and prepaid options, including
-zero data retention (ZDR). It's also GDPR compliant!
+项目内的 `.crushrc`、`crushrc` 和全局 `%USERPROFILE%\.config\crush\crushrc` 也可用于自定义配置。Crush 支持原有的 `crush.json` 配置格式和 SQLite 会话历史。
 
-You can also use Crush with Anthropic, OpenAI, Gemini, OpenRouter, Bedrock,
-local models, and many more. Press <kbd>ctrl+l</kbd> to open the model picker
-and paste your API key, or see
-[Providers](https://crush.charm.land/providers/index).
+Project `.crushrc`, `crushrc` and global `%USERPROFILE%\.config\crush\crushrc` files can also define custom providers. Crush preserves the original `crush.json` format and SQLite session history.
 
-[hyper]: https://hyper.charm.land
+## 构建 / Build
 
-## Documentation
+需要 Go 1.27.5 或更新版本：
 
-Everything else lives at [crush.charm.land](https://crush.charm.land):
+Requires Go 1.27.5 or later:
 
-- [Configuration](https://crush.charm.land/configuration/index): `crushrc`,
-  permissions, themes, notifications, and options
-- [Providers](https://crush.charm.land/providers/index): API keys, custom
-  providers, Bedrock, Vertex AI, and local models
-- [Integrations](https://crush.charm.land/integrations/mcps): MCPs, LSPs,
-  skills, and [hooks](https://crush.charm.land/integrations/hooks/index)
-- [Plugins](https://crush.charm.land/plugins/index): add providers and tools
-  with a Bash script
-- [Advanced](https://crush.charm.land/advanced/sessions): sessions, logging,
-  metrics, and provider updates
-- [Server](https://crush.charm.land/server): client/server mode and its
-  HTTP API
-- [Reference](https://crush.charm.land/reference/cli): CLI and environment
-  variables
+```powershell
+go build -o crush.exe .
+```
 
-Crush also ships with a builtin skill for configuring itself, so most of the
-time you can just tell it what you want.
+运行 `crush.exe --help` 查看命令。通过 `crush session` 管理本机会话，使用 `crush run "prompt"` 执行非交互式提示。
 
-### By the Way
+Run `crush.exe --help` for the available commands. Use `crush session` to manage local sessions and `crush run "prompt"` for a non-interactive prompt.
 
-Is there a provider you’d like to see in Crush? Is there an existing model that
-needs an update?
+## 许可证 / License
 
-Crush’s default model listing is managed in
-[Catwalk](https://github.com/charmbracelet/catwalk), a community-supported, open
-source repository of Crush-compatible models, and you’re welcome to contribute.
+本分支保留上游采用的 [FSL-1.1-MIT 许可](LICENSE.md)。
 
-<a href="https://github.com/charmbracelet/catwalk"><img width="174" height="174" alt="Catwalk Badge" src="https://github.com/user-attachments/assets/9e5bb360-218d-4f87-905c-3d8515fcab0a" /></a>
+This fork retains the upstream [FSL-1.1-MIT license](LICENSE.md).
 
-## Contributing
+Crush 与上游项目保持相同的产品标识，不表示与 Charmbracelet 的官方推荐或支持。
 
-See the
-[contributing guide](https://github.com/charmbracelet/crush?tab=contributing-ov-file#contributing).
-
-## Whatcha think?
-
-We’d love to hear your thoughts on this project. Need help? We gotchu. You can
-find us on:
-
-- [Twitter](https://twitter.com/charmcli)
-- [Slack][slack]
-- [Discord][discord]
-- [The Fediverse](https://mastodon.social/@charmcli)
-- [Bluesky](https://bsky.app/profile/charm.land)
-
-[slack]: https://charm.land/slack
-[discord]: https://charm.land/discord
-
-## License
-
-[FSL-1.1-MIT](https://github.com/charmbracelet/crush/raw/main/LICENSE.md)
-
----
-
-Part of [Charm](https://charm.land).
-
-<a href="https://charm.land/"><img alt="The Charm logo" width="400" src="https://stuff.charm.sh/charm-banner-softy.jpg" /></a>
-
-<!--prettier-ignore-->
-Charm热爱开源 • Charm loves open source
+Crush keeps the upstream product name; this fork is not endorsed or supported by Charmbracelet.

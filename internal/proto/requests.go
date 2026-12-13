@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/charmbracelet/crush/internal/config"
-	"github.com/charmbracelet/crush/internal/oauth"
 )
 
 // ConfigSetRequest represents a request to set a config field.
@@ -43,7 +42,7 @@ type APIKeyKind string
 const (
 	// APIKeyKindString is a plain string API key.
 	APIKeyKindString APIKeyKind = "string"
-	// APIKeyKindOAuth is an oauth.Token credential.
+	// APIKeyKindOAuth is a legacy credential kind that is rejected.
 	APIKeyKindOAuth APIKeyKind = "oauth"
 )
 
@@ -57,10 +56,7 @@ type ConfigProviderKeyRequest struct {
 	APIKey     json.RawMessage `json:"api_key"`
 }
 
-// DecodeAPIKey decodes APIKey into the Go type indicated by Kind. It
-// returns a string for APIKeyKindString and a *oauth.Token for
-// APIKeyKindOAuth. An unknown kind or malformed payload is reported
-// as an error.
+// DecodeAPIKey decodes APIKey into a string. Legacy OAuth credentials are rejected.
 func (r ConfigProviderKeyRequest) DecodeAPIKey() (any, error) {
 	switch r.Kind {
 	case APIKeyKindString:
@@ -70,26 +66,10 @@ func (r ConfigProviderKeyRequest) DecodeAPIKey() (any, error) {
 		}
 		return s, nil
 	case APIKeyKindOAuth:
-		var tok oauth.Token
-		if err := json.Unmarshal(r.APIKey, &tok); err != nil {
-			return nil, fmt.Errorf("decode api key oauth token: %w", err)
-		}
-		return &tok, nil
+		return nil, fmt.Errorf("provider sign-in has been removed; configure an API key in crush.json")
 	default:
 		return nil, fmt.Errorf("unsupported api key kind %q", r.Kind)
 	}
-}
-
-// ConfigRefreshOAuthRequest represents a request to refresh an OAuth token.
-type ConfigRefreshOAuthRequest struct {
-	Scope      config.Scope `json:"scope"`
-	ProviderID string       `json:"provider_id"`
-}
-
-// ImportCopilotResponse represents the response from importing Copilot credentials.
-type ImportCopilotResponse struct {
-	Token   any  `json:"token"`
-	Success bool `json:"success"`
 }
 
 // ProjectNeedsInitResponse represents whether a project needs initialization.

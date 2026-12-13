@@ -6,29 +6,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestLoginCmd_Aliases(t *testing.T) {
-	t.Parallel()
-
-	require.Equal(t, "auth", loginCmd.Aliases[0])
-}
-
-func TestLoginCmd_ForceFlag(t *testing.T) {
-	t.Parallel()
-
-	flag := loginCmd.Flags().Lookup("force")
-	require.NotNil(t, flag)
-	require.Equal(t, "f", flag.Shorthand)
-}
-
-func TestLoginCmd_ValidArgs(t *testing.T) {
-	t.Parallel()
-
-	validPlatforms := map[string]bool{}
-	for _, p := range loginCmd.ValidArgs {
-		validPlatforms[p] = true
+func TestLocalProviderCommands(t *testing.T) {
+	for _, name := range []string{"login", "auth", "logout", "signout", "update-providers", "usage"} {
+		_, _, err := rootCmd.Find([]string{name})
+		require.Error(t, err, "unexpected provider command %s", name)
 	}
-	require.True(t, validPlatforms["hyper"])
-	require.True(t, validPlatforms["copilot"])
-	require.True(t, validPlatforms["openai"])
-	require.True(t, validPlatforms["chatgpt"])
+	for _, name := range []string{"models", "stats", "session"} {
+		cmd, _, err := rootCmd.Find([]string{name})
+		require.NoError(t, err)
+		require.Equal(t, name, cmd.Name())
+	}
 }

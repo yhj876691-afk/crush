@@ -13,7 +13,6 @@ import (
 	"charm.land/log/v2"
 	"github.com/charmbracelet/crush/internal/client"
 	"github.com/charmbracelet/crush/internal/config"
-	"github.com/charmbracelet/crush/internal/event"
 	"github.com/charmbracelet/crush/internal/format"
 	"github.com/charmbracelet/crush/internal/herdr"
 	"github.com/charmbracelet/crush/internal/proto"
@@ -39,13 +38,13 @@ The prompt can be provided as arguments or piped from stdin.`,
 crush run "Guess my 5 favorite Pokémon"
 
 # Pipe input from stdin
-curl https://charm.land | crush run "Summarize this website"
+crush run "Summarize the input"
 
 # Read from a file
 crush run "What is this code doing?" <<< prrr.go
 
 # Redirect output to a file
-crush run "Generate a hot README for this project" > MY_HOT_README.md
+crush run "Generate a README for this project" > README-draft.md
 
 # Run in quiet mode (hide the spinner)
 crush run --quiet "Generate a README for this project"
@@ -92,15 +91,6 @@ crush run --continue "Follow up on your last response"
 			return fmt.Errorf("no prompt provided")
 		}
 
-		event.SetNonInteractive(true)
-
-		switch {
-		case sessionID != "":
-			event.SetContinueBySessionID(true)
-		case useLast:
-			event.SetContinueLastSession(true)
-		}
-
 		clientServer, store, err := clientServerMode(cmd)
 		if err != nil {
 			return err
@@ -119,10 +109,8 @@ crush run --continue "Follow up on your last response"
 				fmt.Fprintf(os.Stderr, "warn: %s\n", warn)
 			}
 
-			event.AppInitialized()
-
 			if !ws.Config.IsConfigured() {
-				return fmt.Errorf("no providers configured - please run 'crush' to set up a provider interactively")
+				return fmt.Errorf("no providers or models configured - add them to crush.json or crushrc")
 			}
 
 			clientWs := workspace.NewClientWorkspace(c, *ws)
@@ -156,10 +144,8 @@ crush run --continue "Follow up on your last response"
 		}
 		defer cleanup()
 
-		event.AppInitialized()
-
 		if !ws.Config().IsConfigured() {
-			return fmt.Errorf("no providers configured - please run 'crush' to set up a provider interactively")
+			return fmt.Errorf("no providers or models configured - add them to crush.json or crushrc")
 		}
 
 		if verbose {

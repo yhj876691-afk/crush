@@ -81,7 +81,7 @@ func TestBuildProviderOpenCodeRouting(t *testing.T) {
 				provider, err := coord.buildProvider(providerCfg, config.SelectedModel{
 					Model:    "some-model",
 					Provider: providerID,
-				}, false, wireType)
+				}, wireType)
 				require.NoError(t, err, wireType)
 				require.NotNil(t, provider, wireType)
 			}

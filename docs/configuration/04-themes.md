@@ -26,7 +26,7 @@ You can also select a theme directly in your config with `active_theme`:
 
 ```json
 {
-  "$schema": "https://charm.land/crush.json",
+  "$schema": "https://raw.githubusercontent.com/yhj876691-afk/crush/main/schema.json",
   "options": {
     "tui": {
       "active_theme": "gruvbox-dark"

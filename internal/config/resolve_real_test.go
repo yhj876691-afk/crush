@@ -520,8 +520,6 @@ func TestLoad_CommandSubstitutionRunsInWorkingDir(t *testing.T) {
 	// Not parallel: sets environment variables, resets package-level
 	// provider state and changes the process working directory.
 	workDir, dataDir := isolateLoadEnv(t)
-	resetProviderState()
-	t.Cleanup(resetProviderState)
 
 	elsewhere := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(workDir, "key.txt"), []byte("workspace-key\n"), 0o600))

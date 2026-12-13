@@ -22,16 +22,54 @@ import (
 
 type modelsTestWorkspace struct {
 	workspace.Workspace
-	cfg *config.Config
+	cfg       *config.Config
+	providers []catwalk.Provider
+}
+
+func (w *modelsTestWorkspace) KnownProviders() []catwalk.Provider {
+	return w.providers
 }
 
 func (w *modelsTestWorkspace) Config() *config.Config {
 	return w.cfg
 }
 
+func TestModelsRestrictsSelectionToConfiguredProviders(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{Providers: csync.NewMap[string, config.ProviderConfig]()}
+	ws := &modelsTestWorkspace{cfg: cfg}
+	sty := styles.CharmtonePantera()
+	com := &common.Common{Workspace: ws, Styles: &sty}
+	m := NewModels(com, true)
+	require.False(t, m.list.HasModels())
+	require.Nil(t, m.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter}))
+	require.IsType(t, ActionClose{}, m.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc}))
+	models := []catwalk.Model{{ID: ""}, {ID: "custom"}, {ID: "custom"}}
+	ws.providers = []catwalk.Provider{
+		{ID: "unknown", Models: models},
+		{ID: "disabled", Models: models},
+		{ID: "local", Models: models},
+	}
+	cfg.Providers.Set("local", config.ProviderConfig{Models: models})
+	cfg.Providers.Set("disabled", config.ProviderConfig{Disable: true, Models: models})
+	cfg.Providers.Set("outside", config.ProviderConfig{Models: models})
+	cfg.RecentModels = map[config.SelectedModelType][]config.SelectedModel{
+		config.SelectedModelTypeLarge: {{Provider: "unknown", Model: "custom"}},
+	}
+	m = NewModels(com, false)
+	require.Len(t, m.list.groups, 1)
+	require.Len(t, m.list.groups[0].Items, 1)
+	require.Equal(t, "custom", m.list.SelectedItem().(*ModelItem).Filter())
+	require.NotEmpty(t, m.list.SelectedItem().(*ModelItem).ID())
+	require.IsType(t, ActionCmd{}, m.HandleMsg(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}))
+	action := m.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter}).(ActionSelectModel)
+	require.Equal(t, "local", action.Model.Provider)
+	require.Equal(t, "custom", action.Model.Model)
+}
+
 // newModelsTestDialog builds a Models dialog without touching the
 // provider catalog: groups are injected directly, so tests control both
-// the provider order (Hyper first) and the preselected model.
+// the provider order (Local first) and the preselected model.
 func newModelsTestDialog(t *testing.T, isOnboarding bool) *Models {
 	t.Helper()
 
@@ -61,45 +99,19 @@ func newModelsTestDialog(t *testing.T, isOnboarding bool) *Models {
 	m.list = NewModelsList(&sty)
 	m.list.Focus()
 
-	hyper := catwalk.Provider{ID: "hyper", Name: "Hyper"}
+	local := catwalk.Provider{ID: "local", Name: "Local"}
 	openai := catwalk.Provider{ID: "openai", Name: "OpenAI"}
-	hyperGroup := NewModelGroup(&sty, "Hyper", false)
+	localGroup := NewModelGroup(&sty, "Local", false)
 	openaiGroup := NewModelGroup(&sty, "OpenAI", true)
 	for i := range 20 {
 		model := catwalk.Model{ID: fmt.Sprintf("model-%02d", i), Name: fmt.Sprintf("Model %02d", i)}
-		hyperGroup.AppendItems(NewModelItem(&sty, hyper, model, ModelTypeLarge, false))
+		localGroup.AppendItems(NewModelItem(&sty, local, model, ModelTypeLarge, false))
 		openaiGroup.AppendItems(NewModelItem(&sty, openai, model, ModelTypeLarge, false))
 	}
-	m.list.SetGroups(hyperGroup, openaiGroup)
+	m.list.SetGroups(localGroup, openaiGroup)
 	m.list.SelectFirst()
 
 	return m
-}
-
-func TestModelsOnboardingStartsAtTopAndShowsHyper(t *testing.T) {
-	t.Parallel()
-
-	m := newModelsTestDialog(t, true)
-
-	// Startup may have derived a default model from environment
-	// credentials: simulating the preselection that setProviderItems
-	// computes before selectInitialModel runs.
-	m.list.SetSelectedItem("openai:model-00")
-	m.list.ScrollToSelected()
-	require.Equal(t, "openai:model-00", m.list.SelectedItem().(*ModelItem).ID())
-
-	m.selectInitialModel("openai:model-00")
-
-	item, ok := m.list.SelectedItem().(*ModelItem)
-	require.True(t, ok)
-	require.Equal(t, "hyper", string(item.prov.ID), "onboarding must start on Hyper, the first provider")
-	require.Zero(t, m.list.Offset(), "onboarding must scroll to the top of the list")
-
-	area := image.Rect(0, 0, 80, 30)
-	scr := uv.NewScreenBuffer(80, 30)
-	m.Draw(scr, area)
-	require.Contains(t, m.list.Render(), "Hyper")
-	require.Less(t, m.list.Offset(), 2, "Hyper must remain visible at the top after drawing")
 }
 
 func TestModelsListUsesAvailableHeight(t *testing.T) {
@@ -112,13 +124,13 @@ func TestModelsListUsesAvailableHeight(t *testing.T) {
 
 	require.Greater(t, m.list.Height(), defaultDialogHeight,
 		"onboarding should grow past the standard dialog height when the screen is taller")
-	for y := range onboardingLogoHeight + onboardingTopGap(area.Dy()) {
+	for y := range onboardingHeaderHeight + onboardingTopGap(area.Dy()) {
 		require.Empty(t, strings.TrimSpace(screenRow(scr, y)),
-			"the onboarding content must leave the logo and the top gap visible")
+			"the onboarding content must leave the header and the top gap visible")
 	}
 
-	require.Contains(t, screenRow(scr, m.listArea.Min.Y), "Hyper",
-		"the computed list area must point at the rendered Hyper header")
+	require.Contains(t, screenRow(scr, m.listArea.Min.Y), "Local",
+		"the computed list area must point at the rendered Local header")
 
 	regular := newModelsTestDialog(t, false)
 	regular.Draw(scr, area)
@@ -136,24 +148,6 @@ func screenRow(scr uv.Screen, y int) string {
 	return row.String()
 }
 
-func TestOnboardingTopGap(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		height int
-		gap    int
-	}{
-		{height: 50, gap: 6},
-		{height: 45, gap: 6},
-		{height: 44, gap: 4},
-		{height: 30, gap: 4},
-		{height: 29, gap: 2},
-		{height: 18, gap: 2},
-	} {
-		require.Equal(t, tc.gap, onboardingTopGap(tc.height), "height %d", tc.height)
-	}
-}
-
 func TestModelsOnboardingKeepsListUsableOnShortTerminals(t *testing.T) {
 	t.Parallel()
 
@@ -163,7 +157,7 @@ func TestModelsOnboardingKeepsListUsableOnShortTerminals(t *testing.T) {
 		scr := uv.NewScreenBuffer(80, height)
 		m.Draw(scr, area)
 		require.Greater(t, m.list.Height(), 0, "height %d must still show list rows", height)
-		require.Contains(t, screenRow(scr, m.listArea.Min.Y), "Hyper",
+		require.Contains(t, screenRow(scr, m.listArea.Min.Y), "Local",
 			"height %d: hit area must match the rendered list", height)
 	}
 }
@@ -243,7 +237,7 @@ func TestModelsMouseClickSelectsAndChoosesModel(t *testing.T) {
 			require.Nil(t, action, "a single click only selects")
 			selected, ok := m.list.SelectedItem().(*ModelItem)
 			require.True(t, ok)
-			require.Equal(t, "hyper:model-00", selected.ID())
+			require.Equal(t, "local:model-00", selected.ID())
 
 			// A quick second click on the same entry chooses it.
 			action = m.HandleMsg(tea.MouseClickMsg(tea.Mouse{
@@ -253,7 +247,7 @@ func TestModelsMouseClickSelectsAndChoosesModel(t *testing.T) {
 			}))
 			selectAction, ok := action.(ActionSelectModel)
 			require.True(t, ok, "double click must select the model, got %T", action)
-			require.Equal(t, "hyper", string(selectAction.Provider.ID))
+			require.Equal(t, "local", selectAction.Model.Provider)
 			require.Equal(t, "model-00", selectAction.Model.Model)
 
 			// Clicking another model must not choose it, only select.
@@ -266,7 +260,7 @@ func TestModelsMouseClickSelectsAndChoosesModel(t *testing.T) {
 			require.Nil(t, action)
 			selected, ok = m.list.SelectedItem().(*ModelItem)
 			require.True(t, ok)
-			require.Equal(t, "hyper:model-01", selected.ID())
+			require.Equal(t, "local:model-01", selected.ID())
 		})
 	}
 }
@@ -287,7 +281,7 @@ func TestModelsMouseClickIgnoresNonModelRows(t *testing.T) {
 	}))
 	selected, ok := m.list.SelectedItem().(*ModelItem)
 	require.True(t, ok)
-	require.Equal(t, "hyper:model-00", selected.ID(), "headers must not change the selection")
+	require.Equal(t, "local:model-00", selected.ID(), "headers must not change the selection")
 
 	// Right clicks are not part of the select/choose interaction.
 	action := m.HandleMsg(tea.MouseClickMsg(tea.Mouse{
@@ -308,7 +302,7 @@ func TestModelsMouseClickIgnoresNonModelRows(t *testing.T) {
 	require.Nil(t, action)
 	selected, ok = m.list.SelectedItem().(*ModelItem)
 	require.True(t, ok)
-	require.Equal(t, "hyper:model-00", selected.ID())
+	require.Equal(t, "local:model-00", selected.ID())
 }
 
 // newPickerTestModels builds a models dialog without fetching providers.

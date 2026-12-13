@@ -227,7 +227,7 @@ func (b *Backend) GetWorkspaceProviders(workspaceID string) (any, error) {
 		return nil, err
 	}
 
-	providers, _ := config.Providers(ws.Cfg.Config())
+	providers := ws.Cfg.Config().ConfiguredProviders()
 	return providers, nil
 }
 

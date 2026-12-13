@@ -104,9 +104,7 @@ Paths that start with `{id}/` are under `/v1/workspaces/`. For example,
 | `POST` | `{id}/config/remove`         | Removes a config field.             |
 | `POST` | `{id}/config/model`          | Sets the preferred model.           |
 | `POST` | `{id}/config/compact`        | Turns compact mode on or off.       |
-| `POST` | `{id}/config/provider-key`   | Sets a provider's API key.          |
-| `POST` | `{id}/config/import-copilot` | Imports GitHub Copilot credentials. |
-| `POST` | `{id}/config/refresh-oauth`  | Refreshes a provider's OAuth token. |
+| `POST` | `{id}/config/provider-key` | Sets a provider's API key. |
 
 ### Project
 

@@ -12,7 +12,6 @@ import (
 	"github.com/charmbracelet/crush/internal/ui/common"
 	"github.com/charmbracelet/crush/internal/ui/keyhint"
 	"github.com/charmbracelet/crush/internal/ui/styles"
-	"github.com/charmbracelet/crush/internal/usage"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -26,13 +25,8 @@ const (
 )
 
 type header struct {
-	// cached logo and compact logo
-	logo        string
-	compactLogo string
-
-	com     *common.Common
-	width   int
-	compact bool
+	com   *common.Common
+	title string
 }
 
 // newHeader creates a new header model.
@@ -44,24 +38,10 @@ func newHeader(com *common.Common) *header {
 	return h
 }
 
-// refresh rebuilds cached logo strings using the current styles. Call
-// after the theme changes.
+// refresh rebuilds the title after a theme change.
 func (h *header) refresh() {
-	t := h.com.Styles
-	isHyper := h.com.IsHyper()
-	charm := "Charm™"
-	if !isHyper {
-		charm = " " + charm
-	}
-	name := "CRUSH"
-	if isHyper {
-		name = "HYPERCRUSH"
-	}
-	h.compactLogo = t.Header.Charm.Render(charm) + " " +
-		styles.ApplyBoldForegroundGrad(t.Header.LogoGradCanvas, name, t.Header.LogoGradFromColor, t.Header.LogoGradToColor) + " "
-	// Force drawHeader to re-render the wide logo on the next frame.
-	h.width = 0
-	h.logo = ""
+	t := h.com.Styles.Header
+	h.title = styles.ApplyBoldForegroundGrad(t.LogoGradCanvas, "CRUSH", t.LogoGradFromColor, t.LogoGradToColor)
 }
 
 // drawHeader draws the header for the given session. lspErrorCount comes
@@ -78,23 +58,14 @@ func (h *header) drawHeader(
 	detailsToggle bool,
 	width int,
 	lspErrorCount int,
-	hyperCredits *int,
-	usageMeters []usage.Meter,
 	gitBranch string,
 	runningSubAgents int,
 	backgroundJobs int,
 	contextWindow int64,
 ) {
 	t := h.com.Styles
-	if width != h.width || compact != h.compact {
-		h.logo = renderLogo(h.com.Styles, compact, h.com.IsHyper(), width)
-	}
-
-	h.width = width
-	h.compact = compact
-
 	if !compact || session == nil {
-		uv.NewStyledString(h.logo).Draw(scr, area)
+		uv.NewStyledString(h.title).Draw(scr, area)
 		return
 	}
 
@@ -103,7 +74,7 @@ func (h *header) drawHeader(
 	}
 
 	var b strings.Builder
-	b.WriteString(h.compactLogo)
+	b.WriteString(h.title + " ")
 
 	availDetailWidth := width - leftPadding - rightPadding - lipgloss.Width(b.String()) - minHeaderDiags - diagToDetailsSpacing
 	details := renderHeaderDetails(
@@ -113,8 +84,6 @@ func (h *header) drawHeader(
 		detailsOpen,
 		detailsToggle,
 		availDetailWidth,
-		hyperCredits,
-		usageMeters,
 		gitBranch,
 		runningSubAgents,
 		backgroundJobs,
@@ -151,8 +120,6 @@ func renderHeaderDetails(
 	detailsOpen bool,
 	detailsToggle bool,
 	availWidth int,
-	hyperCredits *int,
-	usageMeters []usage.Meter,
 	gitBranch string,
 	runningSubAgents int,
 	backgroundJobs int,
@@ -187,27 +154,6 @@ func renderHeaderDetails(
 		}
 		formattedPercentage := t.Header.Percentage.Render(percentageText)
 		parts = append(parts, formattedPercentage)
-	}
-
-	if com.IsHyper() && hyperCredits != nil {
-		hc := t.Header.HypercreditIcon.Render(styles.HypercreditIcon) + " " + t.Header.Percentage.Render(common.FormatCredits(*hyperCredits))
-		parts = append(parts, hc)
-	}
-
-	// Show the meters the model in use draws from by tag and share used.
-	if len(usageMeters) > 0 {
-		segments := make([]string, 0, len(usageMeters))
-		for _, meter := range usageMeters {
-			if meter.IsFraction() {
-				segments = append(segments, fmt.Sprintf("%s %d%%", meter.Tag(), meter.PercentUsed()))
-			} else {
-				// An amount rather than a share, such as a credit balance.
-				segments = append(segments, fmt.Sprintf("%s %g", meter.Tag(), meter.Left))
-			}
-		}
-		quota := t.Header.HypercreditIcon.Render(styles.HypercreditIcon) + " " +
-			t.Header.Percentage.Render(strings.Join(segments, " · "))
-		parts = append(parts, quota)
 	}
 
 	const keystroke = "ctrl+d"

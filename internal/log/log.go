@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/charmbracelet/crush/internal/event"
 	"github.com/charmbracelet/x/term"
 	"gopkg.in/natefinch/lumberjack.v2"
 )
@@ -141,7 +140,6 @@ func trimSourcePath(path string) string {
 
 func RecoverPanic(name string, cleanup func()) {
 	if r := recover(); r != nil {
-		event.Error(r, "panic", true, "name", name)
 
 		// Create a timestamped panic log file
 		timestamp := time.Now().Format("20060102-150405")

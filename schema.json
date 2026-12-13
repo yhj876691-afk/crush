@@ -13,7 +13,7 @@
             "assisted-by"
           ],
           "description": "Style of attribution trailer to add to commits",
-          "default": "assisted-by"
+          "default": "none"
         },
         "co_authored_by": {
           "type": "boolean",
@@ -23,110 +23,7 @@
         "generated_with": {
           "type": "boolean",
           "description": "Add Generated with Crush line to commit messages and issues and PRs",
-          "default": true
-        }
-      },
-      "additionalProperties": false,
-      "type": "object"
-    },
-    "AuthSpec": {
-      "properties": {
-        "kind": {
-          "type": "string",
-          "description": "Authentication mode",
-          "default": "oauth"
-        },
-        "flow": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "browser",
-            "device"
-          ],
-          "description": "OAuth flow to run",
-          "default": "auto"
-        },
-        "issuer": {
-          "type": "string",
-          "format": "uri",
-          "description": "Authorization server issuer URL",
-          "examples": [
-            "https://auth.example.com"
-          ]
-        },
-        "client_id": {
-          "type": "string",
-          "description": "OAuth client ID"
-        },
-        "client_secret": {
-          "type": "string",
-          "description": "OAuth client secret"
-        },
-        "scopes": {
-          "items": {
-            "type": "string",
-            "examples": [
-              "offline_access"
-            ]
-          },
-          "type": "array",
-          "description": "OAuth scopes to request"
-        },
-        "refresh_scopes": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array",
-          "description": "OAuth scopes sent when refreshing a token instead of scopes"
-        },
-        "authorize_url": {
-          "type": "string",
-          "format": "uri",
-          "description": "Authorization endpoint URL"
-        },
-        "token_url": {
-          "type": "string",
-          "format": "uri",
-          "description": "Token endpoint URL"
-        },
-        "device_auth_url": {
-          "type": "string",
-          "format": "uri",
-          "description": "Device authorization endpoint URL (RFC 8628)"
-        },
-        "redirect_uri": {
-          "type": "string",
-          "description": "Loopback redirect URI for the browser flow",
-          "examples": [
-            "http://127.0.0.1:8979/callback"
-          ]
-        },
-        "callback_port": {
-          "type": "integer",
-          "description": "Loopback callback port for the browser flow"
-        },
-        "extra_params": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object",
-          "description": "Extra parameters added to the authorization request"
-        },
-        "token_headers": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object",
-          "description": "HTTP headers sent to the token endpoint"
-        },
-        "token_encoding": {
-          "type": "string",
-          "description": "How token requests are encoded",
-          "default": "form"
-        },
-        "client_secret_basic": {
-          "type": "boolean",
-          "description": "Send client credentials using HTTP Basic auth instead of in the request body"
+          "default": false
         }
       },
       "additionalProperties": false,
@@ -146,44 +43,6 @@
       "required": [
         "vision",
         "audio"
-      ]
-    },
-    "CatalogSpec": {
-      "properties": {
-        "url": {
-          "type": "string",
-          "format": "uri",
-          "description": "Endpoint listing the provider's models",
-          "examples": [
-            "https://api.example.com/v1/models"
-          ]
-        },
-        "method": {
-          "type": "string",
-          "description": "HTTP method for the catalog request",
-          "default": "GET"
-        },
-        "body": {
-          "type": "string",
-          "description": "Request body for the catalog call"
-        },
-        "program": {
-          "type": "string",
-          "description": "jq program reading the listing into model objects"
-        },
-        "headers": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object",
-          "description": "Headers sent only with the catalog request"
-        }
-      },
-      "additionalProperties": false,
-      "type": "object",
-      "required": [
-        "url",
-        "program"
       ]
     },
     "CompactionOptions": {
@@ -806,13 +665,7 @@
       "additionalProperties": false,
       "type": "object",
       "required": [
-        "id",
-        "name",
-        "pricing",
-        "context_window",
-        "default_max_tokens",
-        "reasoning",
-        "capabilities"
+        "id"
       ]
     },
     "ModelOptions": {
@@ -834,27 +687,6 @@
         },
         "provider_options": {
           "type": "object"
-        }
-      },
-      "additionalProperties": false,
-      "type": "object"
-    },
-    "OAuthClient": {
-      "properties": {
-        "client_id": {
-          "type": "string"
-        },
-        "client_secret": {
-          "type": "string"
-        },
-        "auth_url": {
-          "type": "string"
-        },
-        "token_url": {
-          "type": "string"
-        },
-        "auth_style": {
-          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -957,29 +789,14 @@
           "type": "array",
           "description": "List of built-in tools to disable and hide from the agent"
         },
-        "disable_provider_auto_update": {
-          "type": "boolean",
-          "description": "Disable providers auto-update",
-          "default": false
-        },
         "disable_subagents": {
           "type": "boolean",
           "description": "Prevent agents from starting subagents. Removes the agent, agent_dispatch, agent_send, agent_status, agent_stop, and agentic_fetch tools",
           "default": false
         },
-        "disable_default_providers": {
-          "type": "boolean",
-          "description": "Ignore all default/embedded providers. When enabled, providers must be fully specified in the config file with base_url, models, and api_key - no merging with defaults occurs",
-          "default": false
-        },
         "attribution": {
           "$ref": "#/$defs/Attribution",
           "description": "Attribution settings for generated content"
-        },
-        "disable_metrics": {
-          "type": "boolean",
-          "description": "Disable sending metrics",
-          "default": false
         },
         "initialize_as": {
           "type": "string",
@@ -1217,7 +1034,6 @@
             "completions",
             "responses",
             "messages",
-            "hyper",
             "litellm",
             "llamacpp",
             "lmstudio",
@@ -1225,7 +1041,7 @@
             "omlx"
           ],
           "description": "Provider type that determines the API format",
-          "default": "openai"
+          "default": "completions"
         },
         "api_key": {
           "type": "string",
@@ -1234,25 +1050,9 @@
             "$OPENAI_API_KEY"
           ]
         },
-        "oauth": {
-          "$ref": "#/$defs/Token",
-          "description": "OAuth2 token for authentication with the provider"
-        },
-        "auth": {
-          "$ref": "#/$defs/AuthSpec",
-          "description": "OAuth configuration that lets crush login authenticate this provider"
-        },
-        "usage": {
-          "$ref": "#/$defs/UsageSpec",
-          "description": "Endpoint that reports the quota remaining on this provider's plan"
-        },
         "gateway": {
           "$ref": "#/$defs/GatewaySpec",
           "description": "jq programs rewriting requests and responses to the provider's wire format"
-        },
-        "catalog": {
-          "$ref": "#/$defs/CatalogSpec",
-          "description": "Endpoint and jq program that read the provider's model catalog"
         },
         "disable": {
           "type": "boolean",
@@ -1292,11 +1092,6 @@
         "flat_rate": {
           "type": "boolean",
           "description": "Flat-rate mode for this provider"
-        },
-        "discover_models": {
-          "type": "boolean",
-          "description": "Auto-discover models from /v1/models endpoint. When true with existing models they are merged (yours win)",
-          "default": true
         },
         "models": {
           "items": {
@@ -1501,41 +1296,6 @@
       "additionalProperties": false,
       "type": "object"
     },
-    "Token": {
-      "properties": {
-        "access_token": {
-          "type": "string"
-        },
-        "refresh_token": {
-          "type": "string"
-        },
-        "id_token": {
-          "type": "string"
-        },
-        "account_id": {
-          "type": "string"
-        },
-        "expires_in": {
-          "type": "integer"
-        },
-        "expires_at": {
-          "type": "integer"
-        },
-        "no_expiry": {
-          "type": "boolean"
-        },
-        "client": {
-          "$ref": "#/$defs/OAuthClient"
-        }
-      },
-      "additionalProperties": false,
-      "type": "object",
-      "required": [
-        "access_token",
-        "expires_in",
-        "expires_at"
-      ]
-    },
     "ToolGlob": {
       "properties": {
         "timeout": {
@@ -1592,96 +1352,6 @@
       },
       "additionalProperties": false,
       "type": "object"
-    },
-    "UsageSpec": {
-      "properties": {
-        "url": {
-          "type": "string",
-          "format": "uri",
-          "description": "URL of the endpoint that reports remaining quota",
-          "examples": [
-            "https://api.example.com/v1/quota"
-          ]
-        },
-        "method": {
-          "type": "string",
-          "description": "HTTP method for the quota request",
-          "default": "GET"
-        },
-        "body": {
-          "type": "string",
-          "description": "Request body for the quota call"
-        },
-        "groups": {
-          "type": "string",
-          "description": "gjson path to the groups holding the meters",
-          "examples": [
-            "groups"
-          ]
-        },
-        "group_label": {
-          "type": "string",
-          "description": "Field naming each group",
-          "default": "displayName"
-        },
-        "meters": {
-          "type": "string",
-          "description": "gjson path to the meters",
-          "default": "buckets",
-          "examples": [
-            "buckets"
-          ]
-        },
-        "title": {
-          "type": "string",
-          "description": "Label for meters that carry no label",
-          "default": "Remaining",
-          "examples": [
-            "Credits"
-          ]
-        },
-        "window": {
-          "type": "string",
-          "description": "Field carrying a short tag for the meter",
-          "default": "window"
-        },
-        "model_groups": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object",
-          "description": "Model id prefix to group label mapping"
-        },
-        "label": {
-          "type": "string",
-          "description": "Field naming each meter",
-          "default": "displayName"
-        },
-        "remaining": {
-          "type": "string",
-          "description": "Field carrying the fraction or amount left",
-          "default": "remainingFraction"
-        },
-        "reset": {
-          "type": "string",
-          "description": "Field carrying the RFC 3339 reset time",
-          "examples": [
-            "resetTime"
-          ]
-        },
-        "spent_percent": {
-          "type": "string",
-          "description": "Field carrying the percentage of the allowance already used",
-          "examples": [
-            "percent"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "type": "object",
-      "required": [
-        "url"
-      ]
     }
   }
 }

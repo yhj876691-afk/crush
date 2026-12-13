@@ -432,21 +432,9 @@ func TestReloadFromDisk_UsesNewConfigValues(t *testing.T) {
 	// providers are visible.
 	t.Setenv("CRUSH_GLOBAL_CONFIG", dir)
 	t.Setenv("CRUSH_GLOBAL_DATA", dir)
-	resetProviderState()
-	t.Cleanup(resetProviderState)
 
 	// Create initial config with one model preference
-	initialConfig := `{
-		"models": {
-			"large": {"provider": "openai", "model": "gpt-4"}
-		},
-		"providers": {
-			"openai": {
-				"api_key": "test-key",
-				"models": [{"id": "gpt-4", "name": "GPT-4"}]
-			}
-		}
-	}`
+	initialConfig := twoProviderConfig("openai", "gpt-4")
 	require.NoError(t, os.WriteFile(configPath, []byte(initialConfig), 0o600))
 
 	// Load initial config properly
@@ -462,21 +450,7 @@ func TestReloadFromDisk_UsesNewConfigValues(t *testing.T) {
 	require.Equal(t, "gpt-4", store.config.Models[SelectedModelTypeLarge].Model)
 
 	// Modify config on disk to change model
-	updatedConfig := `{
-		"models": {
-			"large": {"provider": "anthropic", "model": "claude-3"}
-		},
-		"providers": {
-			"openai": {
-				"api_key": "test-key",
-				"models": [{"id": "gpt-4", "name": "GPT-4"}]
-			},
-			"anthropic": {
-				"api_key": "test-key-2",
-				"models": [{"id": "claude-3", "name": "Claude 3"}]
-			}
-		}
-	}`
+	updatedConfig := twoProviderConfig("anthropic", "claude-3")
 	time.Sleep(10 * time.Millisecond)
 	require.NoError(t, os.WriteFile(configPath, []byte(updatedConfig), 0o600))
 

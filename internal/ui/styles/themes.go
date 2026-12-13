@@ -10,38 +10,24 @@ import (
 	"charm.land/tone"
 )
 
-// ThemeKeyForProvider returns a stable identifier for the theme
-// associated with the given provider ID. Providers that share a theme
-// yield the same key, so callers can cheaply detect when switching
-// providers would not actually change the active theme and skip the
-// expensive style rebuild. This is the single source of truth for the
-// provider-to-theme mapping; [ThemeForProvider] builds on it.
+// ThemeKeyForProvider returns a stable key for the provider's theme.
+// The legacy Hyper key is kept for saved-state compatibility.
 func ThemeKeyForProvider(providerID string) string {
-	switch providerID {
-	case "hyper":
+	if providerID == "hyper" {
 		return "hyper"
-	default:
-		return "default"
 	}
+	return "default"
 }
 
-// ThemeForProvider returns the Styles associated with the given provider
-// ID. Unknown or empty provider IDs yield the default Charmtone Pantera
-// theme.
+// ThemeForProvider returns the default terminal theme.
 func ThemeForProvider(providerID string) Styles {
 	return ThemeForKey(ThemeKeyForProvider(providerID))
 }
 
-// ThemeForKey returns the Styles for a key returned by
-// [ThemeKeyForProvider]. Unknown keys yield the default Charmtone Pantera
-// theme.
-func ThemeForKey(key string) Styles {
-	switch key {
-	case "hyper":
-		return HypercrushObsidiana()
-	default:
-		return CharmtonePantera()
-	}
+// ThemeForKey returns the Styles for a saved theme key. Unknown keys use the
+// default theme.
+func ThemeForKey(string) Styles {
+	return CharmtonePantera()
 }
 
 // CharmtonePantera returns the Charmtone dark theme. It's the default style
@@ -161,17 +147,7 @@ func charmtoneOverrides(s Styles) Styles {
 	s.Markdown.Link.Color = hex(tone.Zinc)
 	s.Markdown.Image.Color = hex(tone.Cheeky)
 
-	// The ◆ hypercredit symbol inside subdued text (e.g. savings
-	// suffixes) uses Mochi so it stays visible against its surroundings.
-	s.Messages.SubduedHypercreditIcon = s.Messages.SubduedHypercreditIcon.
-		Foreground(tone.Violet)
-
 	return s
-}
-
-// HypercrushObsidiana returns the Hypercrush dark theme.
-func HypercrushObsidiana() Styles {
-	return CharmtonePantera()
 }
 
 // gruvboxDarkOpts returns the quickStyleOpts for the Gruvbox Dark theme,

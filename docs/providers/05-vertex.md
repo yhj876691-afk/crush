@@ -5,7 +5,9 @@ description: Set VERTEXAI_PROJECT and VERTEXAI_LOCATION, authenticate with gclou
 tags: Vertex AI Platform, VERTEXAI_PROJECT, VERTEXAI_LOCATION, gcloud
 ---
 
-Vertex AI will appear in the list of available providers when `VERTEXAI_PROJECT` and `VERTEXAI_LOCATION` are set. You will also need to be authenticated:
+Declare a `vertexai` provider and its models in your local configuration. Set
+`VERTEXAI_PROJECT` and `VERTEXAI_LOCATION`, and authenticate with application
+default credentials:
 
 ```bash
 $ gcloud auth application-default login

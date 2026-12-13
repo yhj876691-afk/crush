@@ -4,8 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"image"
-	"log/slog"
-	"slices"
 	"time"
 
 	"charm.land/bubbles/v2/help"
@@ -16,7 +14,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/ui/common"
-	"github.com/charmbracelet/crush/internal/ui/util"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -66,7 +63,7 @@ func (mt ModelType) Placeholder() string {
 }
 
 const (
-	onboardingModelInputPlaceholder = "Find your fave"
+	onboardingModelInputPlaceholder = "Choose a configured model"
 	largeModelInputPlaceholder      = "Choose a model for large, complex tasks"
 	smallModelInputPlaceholder      = "Choose a model for small, simple tasks"
 )
@@ -76,10 +73,10 @@ const ModelsID = "models"
 
 const (
 	defaultModelsDialogMaxWidth = 73
-	onboardingLogoHeight        = 4
+	onboardingHeaderHeight      = 2
 )
 
-// onboardingTopGap returns the empty lines kept between the logo and the
+// onboardingTopGap returns the empty lines kept between the header and the
 // onboarding content. It shrinks on short terminals so the list keeps a
 // usable number of rows.
 func onboardingTopGap(height int) int {
@@ -104,7 +101,6 @@ type Models struct {
 		Tab      key.Binding
 		UpDown   key.Binding
 		Select   key.Binding
-		Edit     key.Binding
 		Next     key.Binding
 		Previous key.Binding
 		Close    key.Binding
@@ -121,7 +117,7 @@ type Models struct {
 var _ Dialog = (*Models)(nil)
 
 // NewModels creates a new Models dialog.
-func NewModels(com *common.Common, isOnboarding bool) (*Models, error) {
+func NewModels(com *common.Common, isOnboarding bool) *Models {
 	t := com.Styles
 	m := &Models{}
 	m.com = com
@@ -149,10 +145,6 @@ func NewModels(com *common.Common, isOnboarding bool) (*Models, error) {
 		key.WithKeys("enter", "ctrl+y"),
 		key.WithHelp("enter", "confirm"),
 	)
-	m.keyMap.Edit = key.NewBinding(
-		key.WithKeys("ctrl+e"),
-		key.WithHelp("ctrl+e", "edit"),
-	)
 	m.keyMap.UpDown = upDownKey("choose")
 	m.keyMap.Next = key.NewBinding(
 		key.WithKeys("down", "ctrl+n"),
@@ -163,14 +155,8 @@ func NewModels(com *common.Common, isOnboarding bool) (*Models, error) {
 		key.WithHelp("↑", "previous item"),
 	)
 	m.keyMap.Close = CloseKey
-	// Onboarding cannot be left before a model is chosen.
-	m.keyMap.Close.SetEnabled(!isOnboarding)
-
-	if err := m.setProviderItems(); err != nil {
-		return nil, err
-	}
-
-	return m, nil
+	m.setProviderItems()
+	return m
 }
 
 // ID implements Dialog.
@@ -178,23 +164,6 @@ func (m *Models) ID() string {
 	return ModelsID
 }
 
-// ReloadProviders rebuilds the list from catalogs refreshed while the
-// dialog was open, keeping the highlighted model.
-func (m *Models) ReloadProviders() error {
-	var selectedID string
-	if item, ok := m.list.SelectedItem().(*ModelItem); ok {
-		selectedID = item.ID()
-	}
-	if err := m.setProviderItems(); err != nil {
-		return err
-	}
-	if m.list.SetSelectedItem(selectedID) {
-		m.list.ScrollToSelected()
-	}
-	return nil
-}
-
-// HandleMsg implements Dialog.
 func (m *Models) HandleMsg(msg tea.Msg) Action {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
@@ -217,7 +186,7 @@ func (m *Models) HandleMsg(msg tea.Msg) Action {
 				m.list.SelectNext()
 			}
 			m.list.ScrollToSelected()
-		case key.Matches(msg, m.keyMap.Select, m.keyMap.Edit):
+		case key.Matches(msg, m.keyMap.Select):
 			selectedItem := m.list.SelectedItem()
 			if selectedItem == nil {
 				break
@@ -228,13 +197,9 @@ func (m *Models) HandleMsg(msg tea.Msg) Action {
 				break
 			}
 
-			isEdit := key.Matches(msg, m.keyMap.Edit)
-
 			return ActionSelectModel{
-				Provider:       modelItem.prov,
-				Model:          modelItem.SelectedModel(),
-				ModelType:      modelItem.SelectedModelType(),
-				ReAuthenticate: isEdit,
+				Model:     modelItem.SelectedModel(),
+				ModelType: modelItem.SelectedModelType(),
 			}
 		case key.Matches(msg, m.keyMap.Tab):
 			if m.isOnboarding {
@@ -245,9 +210,7 @@ func (m *Models) HandleMsg(msg tea.Msg) Action {
 			} else {
 				m.modelType = ModelTypeLarge
 			}
-			if err := m.setProviderItems(); err != nil {
-				return util.ReportError(err)
-			}
+			m.setProviderItems()
 		default:
 			prevValue := m.input.Value()
 			var cmd tea.Cmd
@@ -304,7 +267,6 @@ func (m *Models) handleMouseClick(msg tea.MouseClickMsg) Action {
 	if m.lastClickID == modelItem.ID() && now.Sub(m.lastClickTime) <= sessionDoubleClickThreshold {
 		m.resetMouseClick()
 		return ActionSelectModel{
-			Provider:  modelItem.prov,
 			Model:     modelItem.SelectedModel(),
 			ModelType: modelItem.SelectedModelType(),
 		}
@@ -369,11 +331,11 @@ func (m *Models) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	// Ellipsize the placeholder instead of letting it cut off mid-word.
 	m.input.Placeholder = ansi.Truncate(m.basePlaceholder(), f.inputWidth, "…")
 	if m.isOnboarding {
-		// Onboarding has no title or frame and sits below the logo.
+		// Onboarding has no title or frame and sits below the header.
 		f.IsOnboarding = true
 		f.height = max(0, area.Dy()-t.Dialog.View.GetVerticalBorderSize()-
-			onboardingLogoHeight-onboardingTopGap(area.Dy()))
-		f.AddPart(t.Dialog.PrimaryText.Render("To start, let's choose a provider and model."))
+			onboardingHeaderHeight-onboardingTopGap(area.Dy()))
+		f.AddPart(t.Dialog.PrimaryText.Render("Choose a configured model."))
 	} else {
 		f.Title = "Switch Model"
 		const titleGap = 1
@@ -384,7 +346,7 @@ func (m *Models) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 
 	msg := emptyNoMatches
 	if !m.list.HasModels() {
-		msg = "No models available."
+		msg = "Add models in crushrc or crush.json and restart."
 	}
 	f.addList(m.list, m.list.VisibleCount() == 0, msg, nil)
 
@@ -406,9 +368,7 @@ func (m *Models) ShortHelp() []key.Binding {
 	if m.isOnboarding {
 		return dialogHelp(m.keyMap.Select, m.keyMap.Close, m.keyMap.UpDown)
 	}
-	edit := m.keyMap.Edit
-	edit.SetEnabled(m.isSelectedConfigured())
-	return dialogHelp(m.keyMap.Select, m.keyMap.Close, m.keyMap.UpDown, m.keyMap.Tab, edit)
+	return dialogHelp(m.keyMap.Select, m.keyMap.Close, m.keyMap.UpDown, m.keyMap.Tab)
 }
 
 // FullHelp returns the full help view.
@@ -416,22 +376,24 @@ func (m *Models) FullHelp() [][]key.Binding {
 	return [][]key.Binding{m.ShortHelp()}
 }
 
-func (m *Models) isSelectedConfigured() bool {
-	selectedItem := m.list.SelectedItem()
-	if selectedItem == nil {
-		return false
+// configuredProviders reads only the workspace's local configuration. Older
+// workspace implementations expose it through Config alone.
+func configuredProviders(com *common.Common) []catwalk.Provider {
+	if ws, ok := com.Workspace.(interface{ KnownProviders() []catwalk.Provider }); ok {
+		return ws.KnownProviders()
 	}
-	modelItem, ok := selectedItem.(*ModelItem)
-	if !ok {
-		return false
+	var providers []catwalk.Provider
+	if cfg := com.Config(); cfg != nil && cfg.Providers != nil {
+		for id, pc := range cfg.Providers.Seq2() {
+			p := pc.ToProvider()
+			p.ID = catwalk.InferenceProvider(id)
+			providers = append(providers, p)
+		}
 	}
-	providerID := string(modelItem.prov.ID)
-	_, isConfigured := m.com.Config().Providers.Get(providerID)
-	return isConfigured
+	return providers
 }
 
-// setProviderItems sets the provider items in the list.
-func (m *Models) setProviderItems() error {
+func (m *Models) setProviderItems() {
 	t := m.com.Styles
 	cfg := m.com.Config()
 
@@ -440,150 +402,34 @@ func (m *Models) setProviderItems() error {
 	currentModel := cfg.Models[selectedType]
 	recentItems := cfg.RecentModels[selectedType]
 
-	// Track providers already added to avoid duplicates
-	addedProviders := make(map[string]bool)
-
-	// A stale catalog must not keep this dialog from opening: it is the
-	// only way for the user to choose a model.
-	knownProviders, err := config.Providers(cfg)
-	if err != nil {
-		if len(knownProviders) == 0 {
-			return fmt.Errorf("failed to get providers: %w", err)
-		}
-		slog.Warn("Listing the previously known providers", "error", err)
-	}
-
-	containsProviderFunc := func(id string) func(p catwalk.Provider) bool {
-		return func(p catwalk.Provider) bool {
-			return p.ID == catwalk.InferenceProvider(id)
-		}
-	}
-
-	// itemsMap contains the keys of added model items.
 	itemsMap := make(map[string]*ModelItem)
-	groups := []ModelGroup{}
-	for id, p := range cfg.Providers.Seq2() {
-		if p.Disable {
+	var groups []ModelGroup
+	for _, provider := range configuredProviders(m.com) {
+		id := string(provider.ID)
+		if id == "" || cfg.Providers == nil {
 			continue
 		}
-
-		// Check if this provider is not in the known providers list
-		if !slices.ContainsFunc(knownProviders, containsProviderFunc(id)) {
-			provider := p.ToProvider()
-
-			// Add this unknown provider to the list. The badge means the
-			// provider can serve a request now, so one that declares an
-			// OAuth flow it has not completed reads as unconfigured: its
-			// models are listed, and selecting one opens the sign-in.
-			name := cmp.Or(p.Name, id)
-
-			addedProviders[id] = true
-
-			// Hide nameless config overrides only while an OAuth catalog is
-			// waiting to load; otherwise fall back to the model ID so custom
-			// providers whose models omit a display name still appear.
-			var models []catwalk.Model
-			for _, model := range p.Models {
-				if model.ID == "" {
-					continue
-				}
-				if model.Name == "" {
-					if p.Catalog != nil && p.NeedsSignIn() {
-						continue
-					}
-					model.Name = model.ID
-				}
-				models = append(models, model)
-			}
-
-			group := NewModelGroup(t, name, !p.NeedsSignIn())
-			if len(models) == 0 && p.UsesOAuth() {
-				// The catalog sits behind the login, which may also be
-				// stale or have failed to list models. The empty model ID
-				// marks the sign-in hand-off, as for ChatGPT and Grok.
-				group.AppendItems(NewModelItem(t, provider, catwalk.Model{Name: "Sign in to view the models"}, m.modelType, false))
-			}
-			for _, model := range models {
-				item := NewModelItem(t, provider, model, m.modelType, false)
-				group.AppendItems(item)
-				itemsMap[item.ID()] = item
-				if model.ID == currentModel.Model && string(provider.ID) == currentModel.Provider {
-					selectedItemID = item.ID()
-				}
-			}
-			if len(group.Items) > 0 {
-				groups = append(groups, group)
-			}
-		}
-	}
-
-	// Now add known providers from the predefined list.
-	// Providers already has Hyper at the front of the list.
-	for _, provider := range knownProviders {
-		providerID := string(provider.ID)
-		if addedProviders[providerID] {
+		pc, configured := cfg.Providers.Get(id)
+		if !configured || pc.Disable {
 			continue
 		}
-
-		providerConfig, providerConfigured := cfg.Providers.Get(providerID)
-		if providerConfigured && providerConfig.Disable {
-			continue
-		}
-
-		displayProvider := provider
-		if providerConfigured {
-			displayProvider.Name = cmp.Or(providerConfig.Name, displayProvider.Name)
-			modelIndex := make(map[string]int, len(displayProvider.Models))
-			for i, model := range displayProvider.Models {
-				modelIndex[model.ID] = i
+		provider.Name = cmp.Or(pc.Name, provider.Name, id)
+		group := NewModelGroup(t, provider.Name, true)
+		for _, model := range provider.Models {
+			if model.ID == "" || itemsMap[modelKey(id, model.ID)] != nil {
+				continue
 			}
-			for _, model := range providerConfig.Models {
-				if model.ID == "" {
-					continue
-				}
-				if idx, ok := modelIndex[model.ID]; ok {
-					if model.Name != "" {
-						displayProvider.Models[idx].Name = model.Name
-					}
-					continue
-				}
-				model.Name = cmp.Or(model.Name, model.ID)
-				displayProvider.Models = append(displayProvider.Models, model)
-				modelIndex[model.ID] = len(displayProvider.Models) - 1
-			}
-		}
-
-		name := cmp.Or(displayProvider.Name, providerID)
-
-		// A ChatGPT or Grok login lists only its subscription's models; the
-		// API catalog would 404. Until that list is fetched, show the catalog.
-		if subscriptionModels, _ := providerConfig.SubscriptionModels(); subscriptionModels != nil {
-			group := NewModelGroup(t, name, true)
-			for _, model := range subscriptionModels {
-				item := NewModelItem(t, provider, model, m.modelType, false)
-				group.AppendItems(item)
-				itemsMap[item.ID()] = item
-				if model.ID == currentModel.Model && string(provider.ID) == currentModel.Provider {
-					selectedItemID = item.ID()
-				}
-			}
-			if len(group.Items) > 0 {
-				groups = append(groups, group)
-			}
-			continue
-		}
-
-		group := NewModelGroup(t, name, providerConfigured)
-		for _, model := range displayProvider.Models {
+			model.Name = cmp.Or(model.Name, model.ID)
 			item := NewModelItem(t, provider, model, m.modelType, false)
 			group.AppendItems(item)
 			itemsMap[item.ID()] = item
-			if model.ID == currentModel.Model && string(provider.ID) == currentModel.Provider {
+			if model.ID == currentModel.Model && id == currentModel.Provider {
 				selectedItemID = item.ID()
 			}
 		}
-
-		groups = append(groups, group)
+		if len(group.Items) > 0 {
+			groups = append(groups, group)
+		}
 	}
 
 	if len(recentItems) > 0 {
@@ -600,7 +446,6 @@ func (m *Models) setProviderItems() error {
 
 			// Show provider for recent items
 			item = NewModelItem(t, item.prov, item.model, m.modelType, true)
-			item.showProvider = true
 
 			recentGroup.AppendItems(item)
 			if recent.Model == currentModel.Model && recent.Provider == currentModel.Provider {
@@ -621,19 +466,9 @@ func (m *Models) setProviderItems() error {
 	if !m.isOnboarding {
 		m.input.Placeholder = m.modelType.Placeholder()
 	}
-
-	return nil
 }
 
 func (m *Models) selectInitialModel(selectedItemID string) {
-	if m.isOnboarding {
-		// Onboarding offers a fresh choice: keep Hyper, the first provider,
-		// and its first model visible even when startup derived a default
-		// model from environment credentials.
-		m.list.SelectFirst()
-		m.list.ScrollToTop()
-		return
-	}
 	if m.list.SetSelectedItem(selectedItemID) {
 		m.list.ScrollToSelected()
 		return

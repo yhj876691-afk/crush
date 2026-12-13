@@ -95,8 +95,7 @@ seconds in the config.
 
 ### Flags
 
-These flags work on `crush`, `crush run`, `crush login`, and `crush logout`. The
-last column says what they do on `crush server`.
+These flags work on `crush`, `crush run`, and `crush server`. The last column says what they do on `crush server`.
 
 | Flag               | On a client                                                                                         | On `crush server`                              |
 | ------------------ | --------------------------------------------------------------------------------------------------- | ---------------------------------------------- |

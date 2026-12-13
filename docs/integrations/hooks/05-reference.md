@@ -240,25 +240,3 @@ PreCompact-specific rules:
 ### Environment variables
 
 See [Environment Variables](/integrations/hooks/input-output#environment-variables) for the full list.
-
----
-
-## Whatcha think?
-
-We'd love to hear your thoughts on this project. Need help? We gotchu. You can
-find us on:
-
-- [Twitter](https://twitter.com/charmcli)
-- [Slack](https://charm.land/slack)
-- [Discord](https://charm.land/discord)
-- [The Fediverse](https://mastodon.social/@charmcli)
-- [Bluesky](https://bsky.app/profile/charm.land)
-
----
-
-Part of [Charm](https://charm.land).
-
-[![The Charm logo](https://stuff.charm.sh/charm-banner-softy.jpg)](https://charm.land/)
-
-<!--prettier-ignore-->
-Charm热爱开源 • Charm loves open source

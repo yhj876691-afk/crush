@@ -15,6 +15,34 @@ import (
 	"github.com/charmbracelet/crush/internal/ui/util"
 )
 
+// modelSetupView explains how to configure a model before starting a session.
+func (m *UI) modelSetupView() string {
+	s := m.com.Styles.Initialize
+	width := min(m.layout.main.Dx(), 76)
+	if width < 1 || m.layout.main.Dy() < 1 {
+		return ""
+	}
+	lines := []string{
+		s.Header.Render("Configure a model"),
+		s.Content.Render("Edit crushrc or crush.json, then restart Crush."),
+		s.Content.Render(keyhint.Label("ctrl+l") + " choose a configured model    " + keyhint.Label("ctrl+c") + " quit"),
+		s.Content.Render("Example crush.json for a local Ollama server:"),
+		s.Accent.Render(`{`),
+		s.Accent.Render(`"providers": {"local": {`),
+		s.Accent.Render(`  "type": "completions",`),
+		s.Accent.Render(`  "base_url": "http://localhost:11434/v1",`),
+		s.Accent.Render(`  "api_key": "local",`),
+		s.Accent.Render(`  "models": [{"id": "qwen3:8b"}]`),
+		s.Accent.Render(`}},`),
+		s.Accent.Render(`"models": {`),
+		s.Accent.Render(`  "large": {"provider": "local", "model": "qwen3:8b"},`),
+		s.Accent.Render(`  "small": {"provider": "local", "model": "qwen3:8b"}`),
+		s.Accent.Render(`}`),
+		s.Accent.Render(`}`),
+	}
+	return lipgloss.NewStyle().Width(width).MaxHeight(m.layout.main.Dy()).Render(strings.Join(lines, "\n"))
+}
+
 // markProjectInitializedCmd marks the current project as initialized in the config.
 func (m *UI) markProjectInitializedCmd() tea.Cmd {
 	return func() tea.Msg {

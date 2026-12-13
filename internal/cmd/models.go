@@ -15,9 +15,9 @@ import (
 
 var modelsCmd = &cobra.Command{
 	Use:   "models",
-	Short: "List all available models from known providers",
-	Long:  `List all available models from known providers. Shows provider name and model IDs. Unconfigured providers are marked with (not configured).`,
-	Example: `# List all available models
+	Short: "List configured models",
+	Long:  `List models declared in the local configuration.`,
+	Example: `# List configured models
 crush models
 
 # Search models
@@ -40,24 +40,17 @@ crush models gpt5`,
 		term := strings.ToLower(strings.Join(args, " "))
 
 		type providerEntry struct {
-			name       string
-			models     []string
-			configured bool
+			models []string
 		}
 
 		entries := make(map[string]*providerEntry)
 
-		// Add configured providers first. A provider that declares an OAuth
-		// flow it has not completed is not configured yet: its models are
-		// listed, but a sign-in is what turns them on.
+		// List only explicitly configured providers and model IDs.
 		for providerID, provider := range cfg.Config().Providers.Seq2() {
 			if provider.Disable {
 				continue
 			}
-			entry := &providerEntry{
-				name:       provider.Name,
-				configured: !provider.NeedsSignIn(),
-			}
+			entry := &providerEntry{}
 
 			models := provider.UsableModels()
 
@@ -65,37 +58,6 @@ crush models gpt5`,
 				if term != "" {
 					matched := false
 					for _, s := range []string{provider.ID, provider.Name, model.ID, model.Name} {
-						if strings.Contains(strings.ToLower(s), term) {
-							matched = true
-							break
-						}
-					}
-					if !matched {
-						continue
-					}
-				}
-				entry.models = append(entry.models, model.ID)
-			}
-			if len(entry.models) > 0 {
-				slices.Sort(entry.models)
-				entries[providerID] = entry
-			}
-		}
-
-		// Add known but unconfigured providers from catwalk.
-		for _, kp := range cfg.KnownProviders() {
-			providerID := string(kp.ID)
-			if _, exists := entries[providerID]; exists {
-				continue
-			}
-			entry := &providerEntry{
-				name:       kp.Name,
-				configured: false,
-			}
-			for _, model := range kp.Models {
-				if term != "" {
-					matched := false
-					for _, s := range []string{providerID, kp.Name, model.ID, model.Name} {
 						if strings.Contains(strings.ToLower(s), term) {
 							matched = true
 							break
@@ -140,9 +102,6 @@ crush models gpt5`,
 		for _, providerID := range providerIDs {
 			entry := entries[providerID]
 			label := providerID
-			if !entry.configured {
-				label += " (not configured)"
-			}
 			providerNode := tree.Root(label)
 			for _, modelID := range entry.models {
 				providerNode.Child(modelID)

@@ -22,12 +22,10 @@ func TestScopeB_InPlaceMutationRace(t *testing.T) {
 
 	t.Setenv("CRUSH_GLOBAL_CONFIG", dir)
 	t.Setenv("CRUSH_GLOBAL_DATA", dir)
-	resetProviderState()
-	t.Cleanup(resetProviderState)
 
 	cfg := `{
 		"models": {"large": {"provider": "openai", "model": "gpt-4"}},
-		"providers": {"openai": {"api_key": "k", "models": [{"id": "gpt-4", "name": "GPT-4"}]}},
+		"providers": {"openai": {"base_url": "https://openai.example.invalid/v1", "api_key": "k", "models": [{"id": "gpt-4", "name": "GPT-4"}]}},
 		"options": {"tui": {"compact_mode": false}}
 	}`
 	if err := os.WriteFile(configPath, []byte(cfg), 0o600); err != nil {

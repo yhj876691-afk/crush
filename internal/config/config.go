@@ -19,7 +19,6 @@ import (
 	"github.com/charmbracelet/crush/internal/csync"
 	"github.com/charmbracelet/crush/internal/hooks"
 	"github.com/charmbracelet/crush/internal/oauth"
-	"github.com/charmbracelet/crush/internal/oauth/copilot"
 	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/shell"
 	"github.com/invopop/jsonschema"
@@ -102,31 +101,20 @@ type ProviderConfig struct {
 	// The provider's API endpoint.
 	BaseURL string `json:"base_url,omitempty" jsonschema:"description=Base URL for the provider's API,format=uri,example=https://api.openai.com/v1"`
 	// The provider type, e.g. "openai", "anthropic", etc. if empty it defaults to openai.
-	Type catwalk.Type `json:"type,omitempty" jsonschema:"description=Provider type that determines the API format,default=openai"`
+	Type catwalk.Type `json:"type,omitempty" jsonschema:"description=Provider type that determines the API format,default=completions"`
 	// The provider's API key.
 	APIKey string `json:"api_key,omitempty" jsonschema:"description=API key for authentication with the provider,example=$OPENAI_API_KEY"`
 	// The original API key template before resolution (for re-resolution on auth errors).
 	APIKeyTemplate string `json:"-"`
-	// OAuthToken for providers that use OAuth2 authentication.
-	OAuthToken *oauth.Token `json:"oauth,omitempty" jsonschema:"description=OAuth2 token for authentication with the provider"`
-	// Auth describes an OAuth flow for a provider that Crush does not
-	// ship, so signing in needs no code: declare the issuer and client,
-	// then run crush login. Absent means the provider authenticates with
-	// APIKey alone, which is how every custom provider always has.
-	Auth *oauth.AuthSpec `json:"auth,omitempty" jsonschema:"description=OAuth configuration that lets crush login authenticate this provider"`
-	// Usage declares an endpoint that reports the quota left on a
-	// subscription plan, so a plugin can surface remaining allowance with no
-	// Crush code. See [oauth.UsageSpec].
-	Usage *oauth.UsageSpec `json:"usage,omitempty" jsonschema:"description=Endpoint that reports the quota remaining on this provider's plan"`
-	// Gateway rewrites the provider's traffic through jq programs a plugin
-	// declares, which is how a provider whose wire format differs from what
-	// its SDK speaks is added from configuration. See [oauth.GatewaySpec].
+	// Legacy model-account fields are read for Crush config compatibility,
+	// then discarded during configuration loading. This build accepts API keys.
+	OAuthToken *oauth.Token     `json:"oauth,omitempty" jsonschema:"-"`
+	Auth       *oauth.AuthSpec  `json:"auth,omitempty" jsonschema:"-"`
+	Usage      *oauth.UsageSpec `json:"usage,omitempty" jsonschema:"-"`
+	// Gateway adapts requests for APIs with a different wire format.
 	Gateway *oauth.GatewaySpec `json:"gateway,omitempty" jsonschema:"description=jq programs rewriting requests and responses to the provider's wire format"`
-	// Catalog reads the provider's own model listing at load time through a
-	// jq program a plugin declares, which is how a provider whose catalog
-	// names fields Crush has never seen still reports context windows and
-	// capability lists. See [oauth.CatalogSpec].
-	Catalog *oauth.CatalogSpec `json:"catalog,omitempty" jsonschema:"description=Endpoint and jq program that read the provider's model catalog"`
+	// Legacy catalog configuration is ignored; models must be listed locally.
+	Catalog *oauth.CatalogSpec `json:"catalog,omitempty" jsonschema:"-"`
 	// Marks the provider as disabled.
 	Disable bool `json:"disable,omitempty" jsonschema:"description=Whether this provider is disabled,default=false"`
 
@@ -169,26 +157,17 @@ type ProviderConfig struct {
 	// Skip cost accumulation for this provider when using subscription or flat rate billing.
 	FlatRate bool `json:"flat_rate,omitempty" jsonschema:"description=Flat-rate mode for this provider"`
 
-	// AutoDiscoverModels controls model discovery via /v1/models endpoint.
-	// When Models is empty and this is nil or true, Crush auto-discovers
-	// models. When true and Models is non-empty, discovered models are
-	// merged in (user-specified models take precedence). When false,
-	// only explicitly listed models are used.
-	AutoDiscoverModels *bool `json:"discover_models,omitempty" jsonschema:"description=Auto-discover models from /v1/models endpoint. When true with existing models they are merged (yours win),default=true"`
+	// Model discovery is disabled. The field remains readable for config
+	// compatibility, but model IDs must be declared in Models.
+	AutoDiscoverModels *bool `json:"discover_models,omitempty" jsonschema:"-"`
 
 	// The provider models
 	Models []catwalk.Model `json:"models,omitempty" jsonschema:"description=List of models available from this provider"`
 
-	// ChatGPTModels lists the models the ChatGPT (Codex) backend grants
-	// when the provider is authenticated with a ChatGPT account. It is
-	// the provider's whole catalog in that case: the API-key models in
-	// Models are not served by the subscription.
+	// Legacy account-specific model lists are read for compatibility and discarded
+	// during configuration loading; models must be declared in Models.
 	ChatGPTModels []catwalk.Model `json:"chatgpt_models,omitempty" jsonschema:"-"`
-
-	// GrokModels lists the models the Grok plan grants when the provider
-	// is authenticated with a Grok account. Like ChatGPTModels, it is
-	// the provider's whole catalog in that case.
-	GrokModels []catwalk.Model `json:"grok_models,omitempty" jsonschema:"-"`
+	GrokModels    []catwalk.Model `json:"grok_models,omitempty" jsonschema:"-"`
 }
 
 // ToProvider converts the [ProviderConfig] to a [catwalk.Provider].
@@ -198,10 +177,6 @@ func (c *ProviderConfig) ToProvider() catwalk.Provider {
 		ID:     catwalk.InferenceProvider(c.ID),
 		Models: c.Models,
 	}
-}
-
-func (c *ProviderConfig) SetupGitHubCopilot() {
-	maps.Copy(c.ExtraHeaders, copilot.Headers())
 }
 
 // HasAPIKey reports whether the provider's api_key resolves to a usable
@@ -215,11 +190,9 @@ func (c *ProviderConfig) HasAPIKey(resolver VariableResolver) bool {
 	return err == nil && v != ""
 }
 
-// UsesOAuth reports whether the provider signs in through an OAuth flow
-// declared in its config rather than a static API key.
-func (c *ProviderConfig) UsesOAuth() bool {
-	return c != nil && c.Auth.IsOAuth()
-}
+// UsesOAuth reports whether the provider declares an account sign-in flow.
+// Model providers in this build use API keys from local configuration.
+func (c *ProviderConfig) UsesOAuth() bool { return false }
 
 type MCPType string
 
@@ -513,9 +486,9 @@ const (
 )
 
 type Attribution struct {
-	TrailerStyle  TrailerStyle `json:"trailer_style,omitempty" jsonschema:"description=Style of attribution trailer to add to commits,enum=none,enum=co-authored-by,enum=assisted-by,default=assisted-by"`
+	TrailerStyle  TrailerStyle `json:"trailer_style,omitempty" jsonschema:"description=Style of attribution trailer to add to commits,enum=none,enum=co-authored-by,enum=assisted-by,default=none"`
 	CoAuthoredBy  *bool        `json:"co_authored_by,omitempty" jsonschema:"description=Deprecated: use trailer_style instead"`
-	GeneratedWith bool         `json:"generated_with,omitempty" jsonschema:"description=Add Generated with Crush line to commit messages and issues and PRs,default=true"`
+	GeneratedWith bool         `json:"generated_with,omitempty" jsonschema:"description=Add Generated with Crush line to commit messages and issues and PRs,default=false"`
 }
 
 // JSONSchemaExtend marks the co_authored_by field as deprecated in the schema.
@@ -547,11 +520,11 @@ type Options struct {
 	// verbatim. After defaulting the stored value is always absolute.
 	DataDirectory             string       `json:"data_directory,omitempty" jsonschema:"description=Directory for storing application data. Relative paths are resolved against the working directory; absolute paths are used as-is.,default=.crush,example=.crush"`
 	DisabledTools             []string     `json:"disabled_tools,omitempty" jsonschema:"description=List of built-in tools to disable and hide from the agent,example=bash,example=sourcegraph"`
-	DisableProviderAutoUpdate bool         `json:"disable_provider_auto_update,omitempty" jsonschema:"description=Disable providers auto-update,default=false"`
+	DisableProviderAutoUpdate bool         `json:"disable_provider_auto_update,omitempty" jsonschema:"-"`
 	DisableSubagents          bool         `json:"disable_subagents,omitempty" jsonschema:"description=Prevent agents from starting subagents. Removes the agent\\, agent_dispatch\\, agent_send\\, agent_status\\, agent_stop\\, and agentic_fetch tools,default=false"`
-	DisableDefaultProviders   bool         `json:"disable_default_providers,omitempty" jsonschema:"description=Ignore all default/embedded providers. When enabled\\, providers must be fully specified in the config file with base_url\\, models\\, and api_key - no merging with defaults occurs,default=false"`
+	DisableDefaultProviders   bool         `json:"disable_default_providers,omitempty" jsonschema:"-"`
 	Attribution               *Attribution `json:"attribution,omitempty" jsonschema:"description=Attribution settings for generated content"`
-	DisableMetrics            bool         `json:"disable_metrics,omitempty" jsonschema:"description=Disable sending metrics,default=false"`
+	DisableMetrics            bool         `json:"disable_metrics,omitempty" jsonschema:"-"`
 	InitializeAs              string       `json:"initialize_as,omitempty" jsonschema:"description=Name of the context file to create/update during project initialization,default=AGENTS.md,example=AGENTS.md,example=CRUSH.md,example=CLAUDE.md,example=docs/LLMs.md"`
 	AutoLSP                   *bool        `json:"auto_lsp,omitempty" jsonschema:"description=Automatically setup LSPs based on root markers,default=true"`
 	Progress                  *bool        `json:"progress,omitempty" jsonschema:"description=Show indeterminate progress updates during long operations,default=true"`
@@ -1212,55 +1185,59 @@ func (c *Config) ensureTUI() *TUIOptions {
 	return c.Options.TUI
 }
 
-// EnabledProviders returns the providers declared and not disabled. A
-// provider that declares an OAuth flow but has not signed in yet still
-// counts: its models belong in the picker, behind a sign-in prompt.
+// EnabledProviders returns the providers declared and not disabled.
 func (c *Config) EnabledProviders() []ProviderConfig {
+	if c == nil || c.Providers == nil {
+		return nil
+	}
 	var enabled []ProviderConfig
-	for p := range c.Providers.Seq() {
+	for id, p := range c.Providers.Seq2() {
 		if !p.Disable {
+			p.ID = id
 			enabled = append(enabled, p)
 		}
 	}
+	slices.SortFunc(enabled, func(a, b ProviderConfig) int {
+		return cmp.Compare(a.ID, b.ID)
+	})
 	return enabled
 }
 
-// UsableProviders returns the providers that can serve a request right now:
-// enabled and holding a credential. A provider waiting on a sign-in is
-// excluded, because there is nothing to authenticate with and some SDKs
-// refuse to even construct a client for it, which would make every startup
-// fail before the sign-in could run.
-func (c *Config) UsableProviders() []ProviderConfig {
-	var usable []ProviderConfig
-	for p := range c.Providers.Seq() {
-		if p.Disable || p.NeedsSignIn() {
-			continue
-		}
-		usable = append(usable, p)
+// ConfiguredProviders returns only the enabled providers and models declared in
+// the user's configuration. It never reads or downloads a provider catalog.
+func (c *Config) ConfiguredProviders() []catwalk.Provider {
+	if c == nil {
+		return nil
 	}
-	return usable
+	configured := c.EnabledProviders()
+	providers := make([]catwalk.Provider, 0, len(configured))
+	for i := range configured {
+		providers = append(providers, configured[i].ToProvider())
+	}
+	return providers
 }
 
-// NeedsSignIn reports whether the provider declares an OAuth flow and holds
-// neither a token nor a key: it is configured, but signing in is the only
-// path to serving a request.
-func (c *ProviderConfig) NeedsSignIn() bool {
-	return c != nil && c.UsesOAuth() && c.OAuthToken == nil && c.APIKey == ""
+// UsableProviders returns the enabled providers. Credentials are supplied by
+// the local API key configuration or by an explicitly configured local service.
+func (c *Config) UsableProviders() []ProviderConfig {
+	return c.EnabledProviders()
 }
 
-// HasUsableSelection reports whether the large model selection points at a
-// provider that can serve a request. It is false while the selected
-// provider waits on a sign-in, or when nothing is selected yet.
+// NeedsSignIn is retained for compatibility and always returns false because
+// model provider sign-in flows are not supported.
+func (c *ProviderConfig) NeedsSignIn() bool { return false }
+
+// HasUsableSelection reports whether the large model selection points at an
+// enabled provider.
 func (c *Config) HasUsableSelection() bool {
 	large, ok := c.Models[SelectedModelTypeLarge]
 	if !ok || large.Provider == "" {
 		return false
 	}
-	pc, ok := c.Providers.Get(large.Provider)
-	return ok && !pc.NeedsSignIn()
+	return c.Providers != nil && c.IsModelAvailable(large.Provider, large.Model)
 }
 
-// IsConfigured  return true if at least one provider is configured
+// IsConfigured returns true if at least one provider is configured.
 func (c *Config) IsConfigured() bool {
 	return len(c.EnabledProviders()) > 0
 }
@@ -1268,16 +1245,6 @@ func (c *Config) IsConfigured() bool {
 func (c *Config) GetModel(provider, model string) *catwalk.Model {
 	if providerConfig, ok := c.Providers.Get(provider); ok {
 		for _, m := range providerConfig.Models {
-			if m.ID == model {
-				return &m
-			}
-		}
-		for _, m := range providerConfig.ChatGPTModels {
-			if m.ID == model {
-				return &m
-			}
-		}
-		for _, m := range providerConfig.GrokModels {
 			if m.ID == model {
 				return &m
 			}
@@ -1308,27 +1275,13 @@ func (c *Config) ValidateReasoningEffort(provider, modelID, effort string) error
 }
 
 // IsModelAvailable returns true if the provider is enabled and the model
-// exists in its catalog. Unlike GetModel, it rejects disabled providers.
+// exists in its locally configured model list.
 func (c *Config) IsModelAvailable(provider, model string) bool {
 	providerConfig, ok := c.Providers.Get(provider)
 	if !ok || providerConfig.Disable {
 		return false
 	}
-	// A model is available in any of the provider's catalogs: the
-	// API-key list, or the ChatGPT/Grok subscription list fetched on
-	// login. Subscription models live outside Models, so checking only
-	// there would reject a model that is selectable and usable.
 	for _, m := range providerConfig.Models {
-		if m.ID == model {
-			return true
-		}
-	}
-	for _, m := range providerConfig.ChatGPTModels {
-		if m.ID == model {
-			return true
-		}
-	}
-	for _, m := range providerConfig.GrokModels {
 		if m.ID == model {
 			return true
 		}
@@ -1336,28 +1289,9 @@ func (c *Config) IsModelAvailable(provider, model string) bool {
 	return false
 }
 
-// UsableModels returns the models the current credential can serve: a
-// ChatGPT or Grok login only reaches its subscription's models.
+// UsableModels returns the provider's locally configured model list.
 func (p ProviderConfig) UsableModels() []catwalk.Model {
-	if models, ok := p.SubscriptionModels(); ok {
-		return models
-	}
 	return p.Models
-}
-
-// SubscriptionModels returns the models a ChatGPT or Grok login grants, and
-// whether the provider is signed in with one at all.
-func (p ProviderConfig) SubscriptionModels() ([]catwalk.Model, bool) {
-	if p.OAuthToken == nil {
-		return nil, false
-	}
-	switch catwalk.InferenceProvider(p.ID) {
-	case catwalk.InferenceProviderOpenAI:
-		return p.ChatGPTModels, true
-	case catwalk.InferenceProviderXAI:
-		return p.GrokModels, true
-	}
-	return nil, false
 }
 
 func (c *Config) GetProviderForModel(modelType SelectedModelType) *ProviderConfig {

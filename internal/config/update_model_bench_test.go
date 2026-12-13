@@ -17,8 +17,6 @@ func BenchmarkUpdatePreferredModel(b *testing.B) {
 
 	b.Setenv("CRUSH_GLOBAL_CONFIG", dir)
 	b.Setenv("CRUSH_GLOBAL_DATA", dir)
-	resetProviderState()
-	b.Cleanup(resetProviderState)
 
 	cfg := `{
 		"models": {
@@ -27,6 +25,7 @@ func BenchmarkUpdatePreferredModel(b *testing.B) {
 		},
 		"providers": {
 			"openai": {
+				"base_url": "https://openai.example.invalid/v1",
 				"api_key": "test-key",
 				"models": [
 					{"id": "gpt-4", "name": "GPT-4"},
@@ -35,6 +34,7 @@ func BenchmarkUpdatePreferredModel(b *testing.B) {
 				]
 			},
 			"anthropic": {
+				"base_url": "https://anthropic.example.invalid",
 				"api_key": "test-key-2",
 				"models": [
 					{"id": "claude-3", "name": "Claude 3"},
@@ -79,13 +79,11 @@ func BenchmarkReloadFromDisk(b *testing.B) {
 
 	b.Setenv("CRUSH_GLOBAL_CONFIG", dir)
 	b.Setenv("CRUSH_GLOBAL_DATA", dir)
-	resetProviderState()
-	b.Cleanup(resetProviderState)
 
 	cfg := `{
 		"models": {"large": {"provider": "openai", "model": "gpt-4"}},
 		"providers": {
-			"openai": {"api_key": "test-key", "models": [{"id": "gpt-4", "name": "GPT-4"}]}
+			"openai": {"base_url": "https://openai.example.invalid/v1", "api_key": "test-key", "models": [{"id": "gpt-4", "name": "GPT-4"}]}
 		}
 	}`
 	if err := os.WriteFile(configPath, []byte(cfg), 0o600); err != nil {
