@@ -57,6 +57,23 @@ Provider types are `completions` (OpenAI compatible), `responses` (OpenAI Respon
 
 Project `.crushrc`, `crushrc` and global `%USERPROFILE%\.config\crush\crushrc` files can also define custom providers. Crush preserves the original `crush.json` format and SQLite session history.
 
+## 推理强度 / Reasoning effort
+
+按 `Ctrl+L` 选择模型，再选推理强度。按 `Enter` 确认并保存，按 `Esc` 返回模型列表。可选档位为 `low`、`medium`、`high`、`xhigh` 和 `max`。请按 API 支持的范围配置 `reasoning.effort_levels`。不支持推理的模型可在模型条目里设置 `"reasoning": { "thinking": "never" }`，跳过这一步。
+
+Press `Ctrl+L` to pick a model, then select an effort. Press `Enter` to save or `Esc` to return to the model list. Set `reasoning.effort_levels` to the levels your API accepts, or set `reasoning.thinking` to `never` to skip this step.
+
+```powershell
+# 设置大模型默认档位 / Set the default for the large model
+crush --reasoning-effort high
+
+# 仅修改最近的会话 / Change only the most recent session
+crush --continue --reasoning-effort max
+
+# 非交互式运行 / Run non-interactively
+crush run --reasoning-effort xhigh "Explain this project"
+```
+
 ## 构建 / Build
 
 需要 Go 1.27.5 或更新版本：

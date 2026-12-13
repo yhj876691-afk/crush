@@ -57,7 +57,7 @@ const (
 	// auth.scopes.
 	opAppendChild
 	// opSetInChild assigns childMap(target, child)[jsonKey] = value, e.g.
-	// --price-input F stored under pricing.input.
+	// --thinking always stored under reasoning.thinking.
 	opSetInChild
 	// opAppendEffortLevel appends the effort level named by value to the
 	// []any at childMap(target, child)[jsonKey], e.g. --reasoning-level

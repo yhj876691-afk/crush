@@ -18,12 +18,10 @@ INSERT INTO sessions (
     message_count,
     prompt_tokens,
     completion_tokens,
-    cost,
     summary_message_id,
     updated_at,
     created_at
 ) VALUES (
-    ?,
     ?,
     ?,
     ?,
@@ -43,7 +41,6 @@ type CreateSessionParams struct {
 	MessageCount     int64          `json:"message_count"`
 	PromptTokens     int64          `json:"prompt_tokens"`
 	CompletionTokens int64          `json:"completion_tokens"`
-	Cost             float64        `json:"cost"`
 }
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error) {
@@ -54,7 +51,6 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		arg.MessageCount,
 		arg.PromptTokens,
 		arg.CompletionTokens,
-		arg.Cost,
 	)
 	var i Session
 	err := row.Scan(
@@ -292,7 +288,6 @@ SET
     summary_cut_message_id = ?,
     prev_summary_message_id = ?,
     prev_summary_cut_message_id = ?,
-    cost = ?,
     todos = ?
 WHERE id = ?
 RETURNING id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, channel, summary_cut_message_id, prev_summary_message_id, prev_summary_cut_message_id
@@ -306,7 +301,6 @@ type UpdateSessionParams struct {
 	SummaryCutMessageID     sql.NullString `json:"summary_cut_message_id"`
 	PrevSummaryMessageID    sql.NullString `json:"prev_summary_message_id"`
 	PrevSummaryCutMessageID sql.NullString `json:"prev_summary_cut_message_id"`
-	Cost                    float64        `json:"cost"`
 	Todos                   sql.NullString `json:"todos"`
 	ID                      string         `json:"id"`
 }
@@ -323,7 +317,6 @@ func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) (S
 		arg.SummaryCutMessageID,
 		arg.PrevSummaryMessageID,
 		arg.PrevSummaryCutMessageID,
-		arg.Cost,
 		arg.Todos,
 		arg.ID,
 	)
@@ -354,17 +347,15 @@ SET
     title = ?,
     prompt_tokens = prompt_tokens + ?,
     completion_tokens = completion_tokens + ?,
-    cost = cost + ?,
     updated_at = strftime('%s', 'now')
 WHERE id = ?
 `
 
 type UpdateSessionTitleAndUsageParams struct {
-	Title            string  `json:"title"`
-	PromptTokens     int64   `json:"prompt_tokens"`
-	CompletionTokens int64   `json:"completion_tokens"`
-	Cost             float64 `json:"cost"`
-	ID               string  `json:"id"`
+	Title            string `json:"title"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+	ID               string `json:"id"`
 }
 
 func (q *Queries) UpdateSessionTitleAndUsage(ctx context.Context, arg UpdateSessionTitleAndUsageParams) error {
@@ -372,7 +363,6 @@ func (q *Queries) UpdateSessionTitleAndUsage(ctx context.Context, arg UpdateSess
 		arg.Title,
 		arg.PromptTokens,
 		arg.CompletionTokens,
-		arg.Cost,
 		arg.ID,
 	)
 	return err

@@ -7,4 +7,4 @@ tags: Metrics, privacy, telemetry
 
 This build does not send telemetry, usage analytics, or a device identifier. No opt-out setting is required.
 
-Token counts, costs, sessions, and `crush stats` are calculated from local history and remain on the user's machine.
+`crush stats` summarizes session activity and token counts from local history. The data stays on your machine.

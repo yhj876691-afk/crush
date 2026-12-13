@@ -72,7 +72,7 @@ func (b *Backend) GetAgentSession(ctx context.Context, workspaceID, sessionID st
 			Title: se.Title,
 		},
 		IsBusy:   isSessionBusy,
-		Model:    model.CatwalkCfg,
+		Model:    config.ModelFromCatwalk(model.CatwalkCfg),
 		ModelCfg: model.ModelCfg,
 	}, nil
 }

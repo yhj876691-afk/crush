@@ -12,7 +12,7 @@ import (
 // Usage:
 //
 // \tprovider add <id> [--name NAME] [--type TYPE] [--api-key KEY]
-// \t    [--base-url URL] [--disable true|false] [--flat-rate true|false]
+// \t    [--base-url URL] [--disable true|false]
 // \t    [--system-prompt-prefix TEXT] [--extra-header KEY VALUE]
 // \t    [--extra-body JSON] [--provider-options JSON]
 // \t    [--aws-auth-refresh CMD] [--session-affinity-header NAME]
@@ -46,7 +46,6 @@ var providerAddFlags = []flagSpec{
 	{name: "--api-key", jsonKey: "api_key", kind: flagString, op: opSet, template: true},
 	{name: "--base-url", jsonKey: "base_url", kind: flagString, op: opSet, template: true},
 	{name: "--disable", jsonKey: "disable", kind: flagBool, op: opSet},
-	{name: "--flat-rate", jsonKey: "flat_rate", kind: flagBool, op: opSet},
 	{name: "--system-prompt-prefix", jsonKey: "system_prompt_prefix", kind: flagString, op: opSet},
 	{name: "--extra-header", child: "extra_headers", kind: flagKeyValue, op: opSetChild, template: true},
 	{name: "--extra-body", child: "extra_body", kind: flagJSONObject, op: opMergeChild},
@@ -60,7 +59,7 @@ var providerAddFlags = []flagSpec{
 
 func providerAdd(b *ConfigBuilder, args []string, stderr io.Writer) error {
 	if len(args) < 3 {
-		return usage(stderr, "usage: provider add <id> [--name NAME] [--type TYPE] [--api-key KEY] [--base-url URL] [--disable true|false] [--flat-rate true|false] [--system-prompt-prefix TEXT] [--extra-header KEY VALUE] [--extra-body JSON] [--provider-options JSON] [--aws-auth-refresh CMD] [--session-affinity-header NAME] [--gateway-request JQ] [--gateway-response JQ]")
+		return usage(stderr, "usage: provider add <id> [--name NAME] [--type TYPE] [--api-key KEY] [--base-url URL] [--disable true|false] [--system-prompt-prefix TEXT] [--extra-header KEY VALUE] [--extra-body JSON] [--provider-options JSON] [--aws-auth-refresh CMD] [--session-affinity-header NAME] [--gateway-request JQ] [--gateway-response JQ]")
 	}
 	id := args[2]
 	slog.Info("Provider defined in shell config", "provider", id)

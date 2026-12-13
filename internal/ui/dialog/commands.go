@@ -78,7 +78,8 @@ type Commands struct {
 	input textinput.Model
 	list  *list.FilterableList
 
-	windowWidth int
+	currentModel config.SelectedModel
+	windowWidth  int
 
 	customCommands []commands.CustomCommand
 	mcpPrompts     []commands.MCPPrompt
@@ -377,6 +378,12 @@ func (c *Commands) previousCommandType() CommandType {
 	}
 }
 
+// SetCurrentModel keeps the menu in sync with the session's pinned model.
+func (c *Commands) SetCurrentModel(model config.SelectedModel) {
+	c.currentModel = model
+	c.setCommandItems(c.selected)
+}
+
 // setCommandItems sets the command items based on the specified command type.
 func (c *Commands) setCommandItems(commandType CommandType) {
 	c.selected = commandType
@@ -508,15 +515,13 @@ func (c *Commands) defaultCommands() []*CommandItem {
 
 	// Add reasoning toggle for models that support it
 	cfg := c.com.Config()
-	if agentCfg, ok := cfg.Agents[config.AgentCoder]; ok {
-		providerCfg := cfg.GetProviderForModel(agentCfg.Model)
-		model := cfg.GetModelByType(agentCfg.Model)
-		if providerCfg != nil && model != nil && model.CanReason() {
-			selectedModel := cfg.Models[agentCfg.Model]
-			effortLevels := model.ReasoningEffortLevels()
-
-			// Anthropic models: thinking toggle
-			if len(effortLevels) == 0 {
+	selectedModel := c.currentModel
+	if selectedModel.Model == "" {
+		selectedModel = cfg.Models[cfg.Agents[config.AgentCoder].Model]
+	}
+	if selectedModel.Model != "" && cfg.Providers != nil {
+		if model := cfg.GetModel(selectedModel.Provider, selectedModel.Model); model != nil {
+			if model.CanReason() && len(model.Reasoning.EffortLevels) == 0 {
 				status := "Enable"
 				if selectedModel.Think {
 					status = "Disable"
@@ -524,8 +529,7 @@ func (c *Commands) defaultCommands() []*CommandItem {
 				commands = append(commands, NewCommandItem(c.com.Styles, "toggle_thinking", status+" Thinking Mode", "", ActionToggleThinking{}))
 			}
 
-			// OpenAI models: reasoning effort dialog
-			if len(effortLevels) > 0 {
+			if len(config.ReasoningLevels(*model)) > 0 {
 				commands = append(commands, NewCommandItem(c.com.Styles, "select_reasoning_effort", "Select Reasoning Effort", "", ActionOpenDialog{
 					DialogID: ReasoningID,
 				}))

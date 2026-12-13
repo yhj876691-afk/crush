@@ -21,8 +21,7 @@ Create `crush.json` in your project, or use `%USERPROFILE%\.config\crush\crush.j
           "id": "code-model",
           "name": "Code Model",
           "context_window": 64000,
-          "default_max_tokens": 8192,
-          "pricing": { "input": 0.5, "output": 1.5 }
+          "default_max_tokens": 8192
         }
       ]
     }
@@ -40,6 +39,8 @@ Set `MODEL_API_KEY` in the Windows environment. Provider types describe the API 
 - `responses`: OpenAI Responses API
 - `messages`: Anthropic-compatible messages API
 
-Each model entry needs an `id`; `name`, context window, token limits, pricing, reasoning support, and capabilities can be supplied as needed. Existing configurations using `openai`, `openai-compat`, or `anthropic` type names remain supported.
+Each model entry needs an `id`; `name`, context window, token limits, reasoning support, and capabilities can be supplied as needed. Existing configurations using `openai`, `openai-compat`, or `anthropic` type names remain supported.
+
+When switching models, confirm the reasoning effort with Enter or press Esc to return to the model list. The standard choices are `low`, `medium`, `high`, `xhigh`, and `max`. Set `reasoning.effort_levels` on the model to limit the choices to those your API accepts. For a model without reasoning support, set `"reasoning": { "thinking": "never" }` to skip this step.
 
 Project-level `crush.json`, `.crushrc`, and `crushrc` files continue to work. See [Configuration](/configuration) for file precedence and shell expansion.

@@ -63,23 +63,8 @@ func NormalizeProviderType(t catwalk.Type) catwalk.Type {
 	return t
 }
 
-// legacyModelPricingFields maps catwalk v2 model cost fields onto their
-// v3 pricing counterparts.
-var legacyModelPricingFields = map[string]string{
-	"cost_per_1m_in":         "input",
-	"cost_per_1m_out":        "output",
-	"cost_per_1m_in_cached":  "cache_create",
-	"cost_per_1m_out_cached": "cache_hit",
-}
-
-// migrateCatwalkV2 rewrites a merged user config from the catwalk v2
-// schema onto the v3 schema so pre-migration configs decode correctly.
-// In v3, flat model fields moved into nested structures: the cost
-// fields became pricing, supports_attachments became
-// capabilities.vision, and the can_reason/reasoning_levels/
-// default_reasoning_effort trio became the reasoning object. The
-// rewrite is pure and is a no-op for configs already written with v3
-// fields; use migrateCatwalkV2File to persist the result.
+// migrateCatwalkV2 rewrites legacy model capabilities and reasoning options
+// into the nested catwalk v3 schema, and retired pricing fields are removed.
 func migrateCatwalkV2(data []byte) ([]byte, bool) {
 	var root map[string]any
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -98,7 +83,11 @@ func migrateCatwalkV2(data []byte) ([]byte, bool) {
 		if !ok {
 			continue
 		}
-		for _, key := range []string{"models", "chatgpt_models"} {
+		if _, ok := provider["flat_rate"]; ok {
+			delete(provider, "flat_rate")
+			changed = true
+		}
+		for _, key := range []string{"models", "chatgpt_models", "grok_models"} {
 			models, ok := provider[key].([]any)
 			if !ok {
 				continue
@@ -148,32 +137,14 @@ func migrateCatwalkV2File(path string, data []byte) []byte {
 }
 
 // migrateCatwalkV2Model migrates a single model object in place and
-// reports whether anything changed. Legacy fields are removed after
-// being folded into their v3 counterparts so they never leak back into
-// the decoded config.
+// reports whether anything changed. Legacy capability and reasoning fields
+// are folded into their v3 counterparts; pricing fields are removed.
 func migrateCatwalkV2Model(model map[string]any) bool {
 	changed := false
-
-	if _, ok := model["pricing"]; !ok {
-		pricing := map[string]any{}
-		for legacy, field := range legacyModelPricingFields {
-			value, ok := model[legacy]
-			if !ok {
-				continue
-			}
-			pricing[field] = value
-			delete(model, legacy)
+	for _, retired := range []string{"pricing", "cost_per_1m_in", "cost_per_1m_out", "cost_per_1m_in_cached", "cost_per_1m_out_cached"} {
+		if _, ok := model[retired]; ok {
+			delete(model, retired)
 			changed = true
-		}
-		if len(pricing) > 0 {
-			model["pricing"] = pricing
-		}
-	} else {
-		for legacy := range legacyModelPricingFields {
-			if _, ok := model[legacy]; ok {
-				delete(model, legacy)
-				changed = true
-			}
 		}
 	}
 
@@ -221,10 +192,10 @@ func migrateCatwalkV2Model(model map[string]any) bool {
 						})
 					}
 					reasoning["effort_levels"] = effortLevels
-					if effort, ok := defaultEffort.(string); ok && effort != "" {
-						reasoning["default_effort_level"] = effort
-					}
 				}
+			}
+			if effort, ok := defaultEffort.(string); ok && effort != "" {
+				reasoning["default_effort_level"] = effort
 			}
 		}
 		model["reasoning"] = reasoning
@@ -940,12 +911,11 @@ func applySelection(cfg *Config, def, sel SelectedModel) (SelectedModel, bool) {
 		out.MaxTokens = sel.MaxTokens
 	}
 
-	// A selection layered over another model's can hold reasoning options
-	// this one rejects, so they only apply to a model that reasons.
+	// An explicit effort also works for models declared with just an ID.
 	out.ReasoningEffort, out.Think = "", false
-	if model.CanReason() {
+	if model.Reasoning.Thinking != catwalk.ThinkingNever {
 		out.ReasoningEffort = cmp.Or(sel.ReasoningEffort, model.Reasoning.DefaultEffortLevel)
-		out.Think = sel.Think
+		out.Think = model.CanReason() && sel.Think
 	} else if sel.Think || sel.ReasoningEffort != "" {
 		slog.Warn(
 			"Ignoring reasoning options for a model that does not declare reasoning support",

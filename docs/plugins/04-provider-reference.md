@@ -16,7 +16,6 @@ Supported flags:
 - `--api-key VALUE`
 - `--base-url URL`
 - `--disable true|false`
-- `--flat-rate true|false`
 - `--system-prompt-prefix TEXT`
 - `--extra-header KEY VALUE` (repeatable)
 - `--extra-body JSON`
@@ -29,6 +28,6 @@ Provider sign-in, automatic model discovery, model catalog, and quota flags are 
 
 ## `model add`
 
-Use `model add <provider>/<model-id>` and supply a display name, context window, token limit, pricing, reasoning settings, and capabilities as needed. These values are stored locally and are not fetched from a provider.
+Use `model add <provider>/<model-id>` and supply a display name, context window, token limit, reasoning settings, and capabilities as needed. These values are stored locally and are not fetched from a provider.
 
 See [Custom Providers](/providers/custom) for the JSON format.

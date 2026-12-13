@@ -2772,10 +2772,7 @@ func TestConfig_LoadFromBytes_MigratesCatwalkV2Models(t *testing.T) {
 
 	reasoning := provider.Models[0]
 	require.Equal(t, "reasoning-model", reasoning.ID)
-	require.Equal(t, 1.5, reasoning.Pricing.Input)
-	require.Equal(t, 6.0, reasoning.Pricing.Output)
-	require.Equal(t, 0.15, reasoning.Pricing.CacheCreate)
-	require.Equal(t, 0.6, reasoning.Pricing.CacheHit)
+	require.Zero(t, reasoning.Pricing)
 	require.True(t, reasoning.Capabilities.Vision)
 	require.Equal(t, catwalk.ThinkingToggleable, reasoning.Reasoning.Thinking)
 	require.Equal(t, []string{"low", "high"}, reasoning.ReasoningEffortLevels())
@@ -2784,8 +2781,7 @@ func TestConfig_LoadFromBytes_MigratesCatwalkV2Models(t *testing.T) {
 	require.Equal(t, int64(8192), reasoning.DefaultMaxTokens)
 
 	dumb := provider.Models[1]
-	require.Equal(t, 0.5, dumb.Pricing.Input)
-	require.Equal(t, 2.0, dumb.Pricing.Output)
+	require.Zero(t, dumb.Pricing)
 	require.False(t, dumb.Capabilities.Vision)
 	require.Equal(t, catwalk.ThinkingNever, dumb.Reasoning.Thinking)
 }
@@ -2815,8 +2811,10 @@ func TestConfig_LoadFromBytes_KeepsCatwalkV3Models(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, provider.Models, 1)
 	model := provider.Models[0]
-	require.Equal(t, 3.0, model.Pricing.Input)
-	require.Equal(t, 15.0, model.Pricing.Output)
+	require.Zero(t, model.Pricing)
+	encoded, err := json.Marshal(provider)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), `"pricing"`)
 	require.True(t, model.Capabilities.Vision)
 	require.Equal(t, catwalk.ThinkingAlways, model.Reasoning.Thinking)
 }
@@ -2853,7 +2851,7 @@ func TestLoadFromConfigPaths_PersistsCatwalkV2Migration(t *testing.T) {
 		provider, ok := cfg.Providers.Get("openrouter")
 		require.True(t, ok)
 		require.Len(t, provider.Models, 1)
-		require.Equal(t, 1.5, provider.Models[0].Pricing.Input)
+		require.Zero(t, provider.Models[0].Pricing)
 		require.Equal(t, catwalk.ThinkingToggleable, provider.Models[0].Reasoning.Thinking)
 
 		// The file itself is rewritten with the v3 schema and the legacy
@@ -2864,16 +2862,17 @@ func TestLoadFromConfigPaths_PersistsCatwalkV2Migration(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rewritten, &raw))
 		model := raw["providers"].(map[string]any)["openrouter"].(map[string]any)["models"].([]any)[0]
 		m := model.(map[string]any)
-		require.Contains(t, m, "pricing")
+		require.NotContains(t, m, "pricing")
 		require.Contains(t, m, "reasoning")
 		require.Contains(t, m, "capabilities")
-		require.NotContains(t, m, "cost_per_1m_in")
+		require.NotContains(t, m, "cost_per_1m_in", "retired pricing fields are removed")
+		require.NotContains(t, m, "cost_per_1m_out")
 		require.NotContains(t, m, "can_reason")
 		require.NotContains(t, m, "supports_attachments")
 		require.NotContains(t, m, "reasoning_levels")
 	})
 
-	t.Run("leaves v3 config files untouched", func(t *testing.T) {
+	t.Run("removes retired pricing from v3 config files", func(t *testing.T) {
 		t.Parallel()
 		tmpDir := t.TempDir()
 		path := filepath.Join(tmpDir, "crush.json")
@@ -2898,16 +2897,19 @@ func TestLoadFromConfigPaths_PersistsCatwalkV2Migration(t *testing.T) {
 		require.NoError(t, err)
 		rewritten, err := os.ReadFile(path)
 		require.NoError(t, err)
-		require.JSONEq(t, string(original), string(rewritten))
+		require.NotContains(t, string(rewritten), `"pricing"`)
+		require.JSONEq(t, `{"providers":{"custom":{"type":"completions","models":[{"id":"v3-model","name":"V3 Model","reasoning":{"thinking":"always"}}]}}}`, string(rewritten))
 	})
 }
 
 func TestMigrateCatwalkV2KeepsLargeIntegersExact(t *testing.T) {
-	in := `{"providers":{"x":{"models":[{"id":"m","context_window":9007199254740993,"cost_per_1m_in":0.1}]}}}`
+	in := `{"providers":{"x":{"flat_rate":true,"models":[{"id":"m","context_window":9007199254740993,"pricing":{"input":1},"can_reason":true}]}}}`
 	out, changed := migrateCatwalkV2([]byte(in))
 	require.True(t, changed)
 	require.Contains(t, string(out), `"context_window":9007199254740993`)
-	require.Contains(t, string(out), `"pricing":{"input":0.1}`)
+	require.Contains(t, string(out), `"thinking":"toggleable"`)
+	require.NotContains(t, string(out), `"flat_rate"`)
+	require.NotContains(t, string(out), `"pricing"`)
 }
 
 func TestNormalizeProviderType(t *testing.T) {

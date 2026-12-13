@@ -91,9 +91,6 @@ func TestProtoToMessagePrismModel(t *testing.T) {
 		PrismModelName:       "GLM 5.3",
 		PrismModelEffortID:   "high",
 		PrismModelEffortName: "High",
-
-		PrismHypercreditSavings: protoPtrFloat(1.5),
-		PrismDollarSavings:      protoPtrFloat(0.002),
 	}
 
 	got := protoToMessage(src)
@@ -101,13 +98,7 @@ func TestProtoToMessagePrismModel(t *testing.T) {
 	require.Equal(t, "GLM 5.3", got.PrismModelName)
 	require.Equal(t, "high", got.PrismModelEffortID)
 	require.Equal(t, "High", got.PrismModelEffortName)
-	require.NotNil(t, got.PrismHypercreditSavings)
-	require.Equal(t, 1.5, *got.PrismHypercreditSavings)
-	require.NotNil(t, got.PrismDollarSavings)
-	require.Equal(t, 0.002, *got.PrismDollarSavings)
 }
-
-func protoPtrFloat(v float64) *float64 { return &v }
 
 // TestClientWorkspace_ShouldOnboard verifies that the client reports the
 // onboarding flag from the server's workspace snapshot, so clients stay in

@@ -10,7 +10,7 @@ import (
 
 // litellmModelInfoResponse mirrors the response from LiteLLM's
 // /model/info endpoint, which returns rich metadata including context
-// windows, max tokens, and pricing.
+// windows and max tokens.
 type litellmModelInfoResponse struct {
 	Data []litellmModelInfo `json:"data"`
 }
@@ -24,11 +24,9 @@ type litellmModelInfo struct {
 // litellmModelMeta holds the metadata fields we care about from
 // LiteLLM's model_info block.
 type litellmModelMeta struct {
-	MaxInputTokens     *int64   `json:"max_input_tokens"`
-	MaxOutputTokens    *int64   `json:"max_output_tokens"`
-	InputCostPerToken  *float64 `json:"input_cost_per_token"`
-	OutputCostPerToken *float64 `json:"output_cost_per_token"`
-	Mode               string   `json:"mode"`
+	MaxInputTokens  *int64 `json:"max_input_tokens"`
+	MaxOutputTokens *int64 `json:"max_output_tokens"`
+	Mode            string `json:"mode"`
 }
 
 func init() {
@@ -36,7 +34,7 @@ func init() {
 }
 
 // litellmEnricher fetches model metadata from LiteLLM's /model/info
-// endpoint and populates context window, max tokens, and pricing on
+// endpoint and populates context window and max tokens on
 // discovered models.
 type litellmEnricher struct{}
 
@@ -74,12 +72,6 @@ func (e *litellmEnricher) EnrichModels(ctx context.Context, cfg Config, resolver
 		}
 		if models[i].DefaultMaxTokens == 0 && meta.MaxOutputTokens != nil {
 			models[i].DefaultMaxTokens = *meta.MaxOutputTokens
-		}
-		if models[i].Pricing.Input == 0 && meta.InputCostPerToken != nil {
-			models[i].Pricing.Input = *meta.InputCostPerToken * 1_000_000
-		}
-		if models[i].Pricing.Output == 0 && meta.OutputCostPerToken != nil {
-			models[i].Pricing.Output = *meta.OutputCostPerToken * 1_000_000
 		}
 	}
 

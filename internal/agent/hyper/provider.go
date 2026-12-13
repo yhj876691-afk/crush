@@ -13,19 +13,15 @@ const (
 	Name        = "hyper"
 	DisplayName = "Charm Hyper"
 
-	PrismModelIDHeader            = "X-Prism-Model-Id"
-	PrismModelNameHeader          = "X-Prism-Model-Name"
-	PrismModelEffortIDHeader      = "X-Prism-Model-Effort-Id"
-	PrismModelEffortNameHeader    = "X-Prism-Model-Effort-Name"
-	PrismHypercreditSavingsHeader = "X-Prism-Hypercredit-Savings"
-	PrismDollarSavingsHeader      = "X-Prism-Dollar-Savings"
+	PrismModelIDHeader         = "X-Prism-Model-Id"
+	PrismModelNameHeader       = "X-Prism-Model-Name"
+	PrismModelEffortIDHeader   = "X-Prism-Model-Effort-Id"
+	PrismModelEffortNameHeader = "X-Prism-Model-Effort-Name"
 
-	PrismModelIDField            = "x-prism-model-id"
-	PrismModelNameField          = "x-prism-model-name"
-	PrismModelEffortIDField      = "x-prism-model-effort-id"
-	PrismModelEffortNameField    = "x-prism-model-effort-name"
-	PrismHypercreditSavingsField = "x-prism-hypercredit-savings"
-	PrismDollarSavingsField      = "x-prism-dollar-savings"
+	PrismModelIDField         = "x-prism-model-id"
+	PrismModelNameField       = "x-prism-model-name"
+	PrismModelEffortIDField   = "x-prism-model-effort-id"
+	PrismModelEffortNameField = "x-prism-model-effort-name"
 )
 
 // HeaderFunc translates legacy Prism response headers to metadata fields.
@@ -34,8 +30,6 @@ func HeaderFunc(header http.Header, metadata *openai.ProviderMetadata) {
 	copyHeaderField(header, metadata, PrismModelNameHeader, PrismModelNameField)
 	copyHeaderField(header, metadata, PrismModelEffortIDHeader, PrismModelEffortIDField)
 	copyHeaderField(header, metadata, PrismModelEffortNameHeader, PrismModelEffortNameField)
-	copyHeaderField(header, metadata, PrismHypercreditSavingsHeader, PrismHypercreditSavingsField)
-	copyHeaderField(header, metadata, PrismDollarSavingsHeader, PrismDollarSavingsField)
 }
 
 func copyHeaderField(header http.Header, metadata *openai.ProviderMetadata, headerName, fieldName string) {

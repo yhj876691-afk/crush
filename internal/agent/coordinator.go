@@ -579,27 +579,6 @@ func (c *coordinator) syncSessionChannel(ctx context.Context, sessionID, channel
 	}
 }
 
-// effectiveReasoningEffort returns the reasoning effort to apply for provider calls.
-// It prefers the user-selected effort when valid, otherwise the model default when
-// valid, and finally falls back to the first configured reasoning level.
-func effectiveReasoningEffort(model Model) string {
-	if !model.CatwalkCfg.CanReason() {
-		return ""
-	}
-
-	levels := model.CatwalkCfg.ReasoningEffortLevels()
-	if effort := model.ModelCfg.ReasoningEffort; effort != "" && slices.Contains(levels, effort) {
-		return effort
-	}
-	if effort := model.CatwalkCfg.Reasoning.DefaultEffortLevel; effort != "" && slices.Contains(levels, effort) {
-		return effort
-	}
-	if len(levels) > 0 {
-		return levels[0]
-	}
-	return ""
-}
-
 func getProviderOptions(model Model, providerCfg config.ProviderConfig) fantasy.ProviderOptions {
 	options := fantasy.ProviderOptions{}
 
@@ -648,11 +627,8 @@ func getProviderOptions(model Model, providerCfg config.ProviderConfig) fantasy.
 		return options
 	}
 
-	reasoningEffort := effectiveReasoningEffort(model)
-	levels := model.CatwalkCfg.ReasoningEffortLevels()
-	shouldSetEffort := model.CatwalkCfg.CanReason() &&
-		reasoningEffort != "" &&
-		slices.Contains(levels, reasoningEffort)
+	reasoningEffort := config.EffectiveReasoningEffort(model.CatwalkCfg, model.ModelCfg.ReasoningEffort)
+	shouldSetEffort := reasoningEffort != ""
 
 	switch servingProvider(providerCfg, model.CatwalkCfg) {
 	case openai.Name:
@@ -1322,7 +1298,6 @@ func (c *coordinator) buildModelFromSelection(ctx context.Context, modelCfg conf
 		Model:        languageModel,
 		CatwalkCfg:   *catwalkModel,
 		ModelCfg:     modelCfg,
-		FlatRate:     providerCfg.FlatRate,
 		ProviderName: providerCfg.Name,
 
 		SystemPromptPrefix:    providerCfg.SystemPromptPrefix,
@@ -1841,10 +1816,6 @@ type subAgentParams struct {
 	ToolCallID     string
 	Prompt         string
 	SessionTitle   string
-	// SkipCostRollup leaves billing the parent to the caller. Detached
-	// subagents roll their cost up themselves after every run, including
-	// runs that fail or are stopped part-way.
-	SkipCostRollup bool
 }
 
 // callTopK returns topK for use on fantasy.Call.TopK, suppressing it for
@@ -1892,9 +1863,7 @@ func (c *coordinator) subAgentCall(agent SessionAgent, sessionID, prompt string)
 	}, nil
 }
 
-// runSubAgent runs a subagent and handles session management and cost accumulation.
-// It creates a sub-session, runs the agent with the given prompt, and propagates
-// the cost to the parent session.
+// runSubAgent runs a subagent in a child session.
 func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (fantasy.ToolResponse, error) {
 	// Create sub-session
 	agentToolSessionID := c.sessions.CreateAgentToolSessionID(params.AgentMessageID, params.ToolCallID)
@@ -1918,19 +1887,6 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 	done()
 	if err != nil {
 		return fantasy.NewTextErrorResponse(fmt.Sprintf("Failed to generate response: %s", err)), nil
-	}
-
-	// Update parent session cost on a best-effort basis. A failure here must
-	// not discard the subagent output that was already produced.
-	if !params.SkipCostRollup {
-		if err := c.updateParentSessionCost(ctx, session.ID, params.SessionID); err != nil {
-			slog.Warn(
-				"Failed to update parent session cost",
-				"child_session", session.ID,
-				"parent_session", params.SessionID,
-				"error", err,
-			)
-		}
 	}
 
 	return subAgentResponse(result), nil
@@ -1973,27 +1929,6 @@ func withLastWords(reason string, step fantasy.StepResult) string {
 		return reason
 	}
 	return reason + "\n\nIts last output before stopping:\n\n" + text
-}
-
-// updateParentSessionCost accumulates the cost from a child session to its parent session.
-func (c *coordinator) updateParentSessionCost(ctx context.Context, childSessionID, parentSessionID string) error {
-	childSession, err := c.sessions.Get(ctx, childSessionID)
-	if err != nil {
-		return fmt.Errorf("get child session: %w", err)
-	}
-
-	parentSession, err := c.sessions.Get(ctx, parentSessionID)
-	if err != nil {
-		return fmt.Errorf("get parent session: %w", err)
-	}
-
-	parentSession.Cost += childSession.Cost
-
-	if _, err := c.sessions.Save(ctx, parentSession); err != nil {
-		return fmt.Errorf("save parent session: %w", err)
-	}
-
-	return nil
 }
 
 // discoverSkills is a thin fallback wrapper used only when no

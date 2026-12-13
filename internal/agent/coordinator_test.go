@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -357,149 +358,19 @@ func TestRunSubAgent(t *testing.T) {
 		assert.True(t, resp.IsError)
 		assert.Equal(t, "Failed to generate response: provider request failed", resp.Content)
 	})
-
-	t.Run("cost propagation to parent session", func(t *testing.T) {
-		env := testEnv(t)
-		coord := newTestCoordinator(t, env, providerID, providerCfg)
-
-		parentSession, err := env.sessions.Create(t.Context(), "Parent")
-		require.NoError(t, err)
-
-		agent := newMockAgent(providerID, 4096, func(ctx context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
-			// Simulate the agent incurring cost by updating the child session.
-			childSession, err := env.sessions.Get(ctx, call.SessionID)
-			if err != nil {
-				return nil, err
-			}
-			childSession.Cost = 0.05
-			_, err = env.sessions.Save(ctx, childSession)
-			if err != nil {
-				return nil, err
-			}
-			return agentResultWithText("ok"), nil
-		})
-
-		_, err = coord.runSubAgent(t.Context(), subAgentParams{
-			Agent:          agent,
-			SessionID:      parentSession.ID,
-			AgentMessageID: "msg-1",
-			ToolCallID:     "call-1",
-			Prompt:         "test",
-			SessionTitle:   "Test",
-		})
-		require.NoError(t, err)
-
-		updated, err := env.sessions.Get(t.Context(), parentSession.ID)
-		require.NoError(t, err)
-		assert.InDelta(t, 0.05, updated.Cost, 1e-9)
-	})
 }
 
-func TestUpdateParentSessionCost(t *testing.T) {
-	t.Run("accumulates cost correctly", func(t *testing.T) {
-		env := testEnv(t)
-		cfg, err := config.Init(t.Context(), env.workingDir, "", false)
+func TestGetProviderOptionsWithoutReasoningMetadata(t *testing.T) {
+	t.Parallel()
+	provider := config.ProviderConfig{ID: "local", Type: catwalk.TypeCompletions}
+	model := Model{CatwalkCfg: catwalk.Model{ID: "local-model"}}
+	for _, effort := range []string{"low", "medium", "high", "xhigh", "max"} {
+		model.ModelCfg.ReasoningEffort = effort
+		opts := getProviderOptions(model, provider)
+		raw, err := json.Marshal(opts)
 		require.NoError(t, err)
-		coord := &coordinator{cfg: cfg, sessions: env.sessions}
-
-		parent, err := env.sessions.Create(t.Context(), "Parent")
-		require.NoError(t, err)
-
-		child, err := env.sessions.CreateTaskSession(t.Context(), "tool-1", parent.ID, "Child")
-		require.NoError(t, err)
-
-		// Set child cost.
-		child.Cost = 0.10
-		_, err = env.sessions.Save(t.Context(), child)
-		require.NoError(t, err)
-
-		err = coord.updateParentSessionCost(t.Context(), child.ID, parent.ID)
-		require.NoError(t, err)
-
-		updated, err := env.sessions.Get(t.Context(), parent.ID)
-		require.NoError(t, err)
-		assert.InDelta(t, 0.10, updated.Cost, 1e-9)
-	})
-
-	t.Run("accumulates multiple child costs", func(t *testing.T) {
-		env := testEnv(t)
-		cfg, err := config.Init(t.Context(), env.workingDir, "", false)
-		require.NoError(t, err)
-		coord := &coordinator{cfg: cfg, sessions: env.sessions}
-
-		parent, err := env.sessions.Create(t.Context(), "Parent")
-		require.NoError(t, err)
-
-		child1, err := env.sessions.CreateTaskSession(t.Context(), "tool-1", parent.ID, "Child1")
-		require.NoError(t, err)
-		child1.Cost = 0.05
-		_, err = env.sessions.Save(t.Context(), child1)
-		require.NoError(t, err)
-
-		child2, err := env.sessions.CreateTaskSession(t.Context(), "tool-2", parent.ID, "Child2")
-		require.NoError(t, err)
-		child2.Cost = 0.03
-		_, err = env.sessions.Save(t.Context(), child2)
-		require.NoError(t, err)
-
-		err = coord.updateParentSessionCost(t.Context(), child1.ID, parent.ID)
-		require.NoError(t, err)
-		err = coord.updateParentSessionCost(t.Context(), child2.ID, parent.ID)
-		require.NoError(t, err)
-
-		updated, err := env.sessions.Get(t.Context(), parent.ID)
-		require.NoError(t, err)
-		assert.InDelta(t, 0.08, updated.Cost, 1e-9)
-	})
-
-	t.Run("child session not found", func(t *testing.T) {
-		env := testEnv(t)
-		cfg, err := config.Init(t.Context(), env.workingDir, "", false)
-		require.NoError(t, err)
-		coord := &coordinator{cfg: cfg, sessions: env.sessions}
-
-		parent, err := env.sessions.Create(t.Context(), "Parent")
-		require.NoError(t, err)
-
-		err = coord.updateParentSessionCost(t.Context(), "non-existent", parent.ID)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "get child session")
-	})
-
-	t.Run("parent session not found", func(t *testing.T) {
-		env := testEnv(t)
-		cfg, err := config.Init(t.Context(), env.workingDir, "", false)
-		require.NoError(t, err)
-		coord := &coordinator{cfg: cfg, sessions: env.sessions}
-
-		parent, err := env.sessions.Create(t.Context(), "Parent")
-		require.NoError(t, err)
-		child, err := env.sessions.CreateTaskSession(t.Context(), "tool-1", parent.ID, "Child")
-		require.NoError(t, err)
-
-		err = coord.updateParentSessionCost(t.Context(), child.ID, "non-existent")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "get parent session")
-	})
-
-	t.Run("zero cost handled correctly", func(t *testing.T) {
-		env := testEnv(t)
-		cfg, err := config.Init(t.Context(), env.workingDir, "", false)
-		require.NoError(t, err)
-		coord := &coordinator{cfg: cfg, sessions: env.sessions}
-
-		parent, err := env.sessions.Create(t.Context(), "Parent")
-		require.NoError(t, err)
-		child, err := env.sessions.CreateTaskSession(t.Context(), "tool-1", parent.ID, "Child")
-		require.NoError(t, err)
-
-		err = coord.updateParentSessionCost(t.Context(), child.ID, parent.ID)
-		require.NoError(t, err)
-
-		updated, err := env.sessions.Get(t.Context(), parent.ID)
-		require.NoError(t, err)
-		assert.InDelta(t, 0.0, updated.Cost, 1e-9)
-	})
+		require.Contains(t, string(raw), `"reasoning_effort":"`+effort+`"`)
+	}
 }
 
 func TestGetProviderOptionsReasoningEffort(t *testing.T) {

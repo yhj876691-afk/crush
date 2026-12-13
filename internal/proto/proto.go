@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"charm.land/catwalk/v3/pkg/catwalk"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/lsp"
 )
@@ -161,7 +160,7 @@ type SkillReadResult struct {
 type AgentInfo struct {
 	IsBusy   bool                 `json:"is_busy"`
 	IsReady  bool                 `json:"is_ready"`
-	Model    catwalk.Model        `json:"model"`
+	Model    config.Model         `json:"model"`
 	ModelCfg config.SelectedModel `json:"model_cfg"`
 	// MainAgent names the active agent ("coder" or "plan"), which every
 	// client of the workspace shares. Empty when the agent is not ready.
@@ -230,7 +229,7 @@ type ShellCommandResponse struct {
 type AgentSession struct {
 	Session
 	IsBusy   bool                 `json:"is_busy"`
-	Model    catwalk.Model        `json:"model"`
+	Model    config.Model         `json:"model"`
 	ModelCfg config.SelectedModel `json:"model_cfg"`
 }
 

@@ -14,15 +14,13 @@ func TestShellConfigProviderAddAndModel(t *testing.T) {
   --type openai-compat \
   --base-url "http://localhost:1234/v1" \
   --api-key "sk-test" \
-  --discover-models false \
   --extra-body '{"service_tier":"flex"}' \
   --provider-options '{"region":"local"}'
 provider add myllm \
   --extra-body '{"stream":true}' \
   --provider-options '{"mode":"test"}'
 model add myllm/foo-1 --name "Foo 1" --context-window 8000 \
-  --price-input 1.25 --price-output 5 \
-  --price-cache-create 2 --price-cache-hit 0.25
+  --reasoning-effort xhigh
 model large myllm/foo-1 \
   --top-p 0.9 --top-k 40 \
   --frequency-penalty 0.2 --presence-penalty 0.1 \
@@ -35,8 +33,7 @@ model large myllm/foo-1 --provider-options '{"timeout":30}'`)
 	require.True(t, ok, "myllm provider should be configured")
 	require.Equal(t, "sk-test", p.APIKey)
 	require.Equal(t, "http://localhost:1234/v1", p.BaseURL)
-	require.NotNil(t, p.AutoDiscoverModels)
-	require.False(t, *p.AutoDiscoverModels)
+	require.Nil(t, p.AutoDiscoverModels)
 	require.Equal(t, "flex", p.ExtraBody["service_tier"])
 	require.Equal(t, true, p.ExtraBody["stream"])
 	require.Equal(t, "local", p.ProviderOptions["region"])
@@ -47,10 +44,7 @@ model large myllm/foo-1 --provider-options '{"timeout":30}'`)
 		"custom model foo-1 should be in the provider catalog",
 	)
 	model := p.Models[0]
-	require.Equal(t, 1.25, model.Pricing.Input)
-	require.Equal(t, 5.0, model.Pricing.Output)
-	require.Equal(t, 2.0, model.Pricing.CacheCreate)
-	require.Equal(t, 0.25, model.Pricing.CacheHit)
+	require.Equal(t, "xhigh", model.Reasoning.DefaultEffortLevel)
 
 	large := cfg.Models[config.SelectedModelTypeLarge]
 	require.Equal(t, "myllm", large.Provider)

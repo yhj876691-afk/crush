@@ -75,8 +75,8 @@ type SelectedModel struct {
 	// Required.
 	Provider string `json:"provider" jsonschema:"required,description=The model provider ID that matches a key in the providers config,example=openai"`
 
-	// Only used by models that use the openai provider and need this set.
-	ReasoningEffort string `json:"reasoning_effort,omitempty" jsonschema:"description=Reasoning effort level for OpenAI models that support it,enum=low,enum=medium,enum=high"`
+	// Used by models that support selectable reasoning effort.
+	ReasoningEffort string `json:"reasoning_effort,omitempty" jsonschema:"description=Reasoning effort level supported by the selected model,enum=low,enum=medium,enum=high,enum=xhigh,enum=max"`
 
 	// Used by anthropic models that can reason to indicate if the model should think.
 	Think bool `json:"think,omitempty" jsonschema:"description=Enable thinking mode for Anthropic models that support reasoning"`
@@ -154,15 +154,12 @@ type ProviderConfig struct {
 	// credential error. Output is discarded to avoid corrupting the TUI.
 	AWSAuthRefresh string `json:"aws_auth_refresh,omitempty" jsonschema:"description=Shell command to run when AWS credentials expire (Bedrock only)."`
 
-	// Skip cost accumulation for this provider when using subscription or flat rate billing.
-	FlatRate bool `json:"flat_rate,omitempty" jsonschema:"description=Flat-rate mode for this provider"`
-
 	// Model discovery is disabled. The field remains readable for config
 	// compatibility, but model IDs must be declared in Models.
 	AutoDiscoverModels *bool `json:"discover_models,omitempty" jsonschema:"-"`
 
 	// The provider models
-	Models []catwalk.Model `json:"models,omitempty" jsonschema:"description=List of models available from this provider"`
+	Models modelList `json:"models,omitempty" jsonschema:"description=List of models available from this provider"`
 
 	// Legacy account-specific model lists are read for compatibility and discarded
 	// during configuration loading; models must be declared in Models.
@@ -1253,6 +1250,38 @@ func (c *Config) GetModel(provider, model string) *catwalk.Model {
 	return nil
 }
 
+// ReasoningLevels preserves explicit restrictions and supplies the standard
+// choices for locally declared models without an effort list.
+func ReasoningLevels(model catwalk.Model) []catwalk.EffortLevel {
+	if model.Reasoning.Thinking == catwalk.ThinkingNever {
+		return nil
+	}
+	if levels := model.Reasoning.EffortLevels; len(levels) > 0 {
+		return levels
+	}
+	return catwalk.NewEffortLevels("low", "medium", "high", "xhigh", "max")
+}
+
+// EffectiveReasoningEffort never sends an implicit level just because the
+// picker offers standard choices for a model with no reasoning metadata.
+func EffectiveReasoningEffort(model catwalk.Model, selected string) string {
+	if selected == "" && model.Reasoning.DefaultEffortLevel == "" && len(model.Reasoning.EffortLevels) == 0 {
+		return ""
+	}
+	levels := ReasoningLevels(model)
+	for _, effort := range []string{selected, model.Reasoning.DefaultEffortLevel} {
+		for _, level := range levels {
+			if effort != "" && level.Value == effort {
+				return effort
+			}
+		}
+	}
+	if len(levels) > 0 && len(model.Reasoning.EffortLevels) > 0 {
+		return levels[0].Value
+	}
+	return ""
+}
+
 // ValidateReasoningEffort checks that effort is a reasoning level the
 // given provider/model supports. It returns an error listing the accepted
 // levels when the model cannot use it.
@@ -1261,16 +1290,20 @@ func (c *Config) ValidateReasoningEffort(provider, modelID, effort string) error
 	if model == nil {
 		return fmt.Errorf("model %q not found for provider %q", modelID, provider)
 	}
-	levels := model.ReasoningEffortLevels()
+	levels := ReasoningLevels(*model)
 	if len(levels) == 0 {
 		return fmt.Errorf("model %q does not support reasoning effort", modelID)
 	}
-	if slices.Contains(levels, effort) {
-		return nil
+	values := make([]string, 0, len(levels))
+	for _, level := range levels {
+		if effort != "" && effort == level.Value {
+			return nil
+		}
+		values = append(values, level.Value)
 	}
 	return fmt.Errorf(
 		"model %q does not support reasoning effort %q, accepted values: %s",
-		modelID, effort, strings.Join(levels, ", "),
+		modelID, effort, strings.Join(values, ", "),
 	)
 }
 

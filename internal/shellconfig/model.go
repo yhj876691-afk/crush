@@ -15,10 +15,8 @@ import (
 //
 //	model add <provider>/<id> [--name NAME] [--context-window N]
 //	    [--default-max-tokens N] [--thinking always|never|toggleable]
-//	    [--supports-images true|false] [--price-input F]
-//	    [--price-output F] [--price-cache-create F]
-//	    [--price-cache-hit F] [--reasoning-effort low|medium|high] [--reasoning-level L]
-//	    [--max-attachments N]
+//	    [--supports-images true|false] [--reasoning-effort low|medium|high|xhigh|max]
+//	    [--reasoning-level L] [--max-attachments N]
 //	model remove <provider>/<id>   (alias: rm)
 //	model large [<provider>/<id>] [--think] [--reasoning-effort L]
 //	    [--max-tokens N] [--temperature F] [--top-p F] [--top-k N]
@@ -75,10 +73,6 @@ var modelAddFlags = []flagSpec{
 	}},
 	{name: "--can-reason", jsonKey: "can_reason", kind: flagBool, op: opSet},
 	{name: "--supports-images", jsonKey: "vision", child: "capabilities", kind: flagBool, op: opSetInChild},
-	{name: "--price-input", jsonKey: "input", child: "pricing", kind: flagFloat, op: opSetInChild},
-	{name: "--price-output", jsonKey: "output", child: "pricing", kind: flagFloat, op: opSetInChild},
-	{name: "--price-cache-create", jsonKey: "cache_create", child: "pricing", kind: flagFloat, op: opSetInChild},
-	{name: "--price-cache-hit", jsonKey: "cache_hit", child: "pricing", kind: flagFloat, op: opSetInChild},
 	{name: "--reasoning-effort", jsonKey: "default_effort_level", child: "reasoning", kind: flagString, op: opSetInChild},
 	{name: "--max-attachments", jsonKey: "max_attachments", kind: flagInt, op: opSet},
 	// --reasoning-level lists the selectable effort tiers behind one model
@@ -89,7 +83,7 @@ var modelAddFlags = []flagSpec{
 
 func modelAdd(b *ConfigBuilder, args []string, stderr io.Writer) error {
 	if len(args) < 3 {
-		return usage(stderr, "usage: model add <provider>/<id> [--name NAME] [--context-window N] [--default-max-tokens N] [--thinking always|never|toggleable] [--supports-images true|false] [--price-input F] [--price-output F] [--price-cache-create F] [--price-cache-hit F] [--reasoning-effort low|medium|high] [--reasoning-level L] [--max-attachments N]")
+		return usage(stderr, "usage: model add <provider>/<id> [--name NAME] [--context-window N] [--default-max-tokens N] [--thinking always|never|toggleable] [--supports-images true|false] [--reasoning-effort low|medium|high|xhigh|max] [--reasoning-level L] [--max-attachments N]")
 	}
 	provider, id, ok := splitProviderModel(args[2])
 	if !ok {

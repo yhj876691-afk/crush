@@ -19,11 +19,13 @@ Start the terminal interface in the current directory. Common flags:
 | `-D`, `--data-dir <path>` | Use a custom data directory. |
 | `-C`, `--continue` | Continue the most recent session. |
 | `-s`, `--session <id>` | Continue a session by ID. |
+| `--reasoning-effort <level>` | Set the large model's default, or override the resumed session (`low`, `medium`, `high`, `xhigh`, `max`). |
 | `--clean` | Start in an isolated directory without plugins, skills, or saved sessions. Only saved API keys are copied. Endpoints and models must be configured separately. |
 
 ## Other commands
 
-- `crush run "prompt"`: send a non-interactive prompt.
+- `crush --reasoning-effort high` saves the default effort for the large model and opens the TUI. Combine with `--session <id>` or `--continue` to change only the resumed session.
+- `crush run "prompt" --reasoning-effort xhigh` sends a non-interactive prompt. Choose `low`, `medium`, `high`, `xhigh`, or `max` according to the model's capabilities.
 - `crush models`: list configured models.
 - `crush session`: list and manage local sessions.
 - `crush stats`: summarize usage from local session history.

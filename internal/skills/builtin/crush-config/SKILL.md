@@ -77,7 +77,7 @@ provider remove <id>         # alias: rm — removes the provider and its models
 Flags: `--name`, `--type` (`completions`, `responses`, `messages`, or a local
 type like `ollama`, `lmstudio`, `llamacpp`; legacy values `openai`, `openai-compat`,
 `anthropic` are migrated automatically), `--api-key`, `--base-url`,
-`--disable BOOL`, `--flat-rate BOOL`, `--system-prompt-prefix TEXT`,
+`--disable BOOL`, `--system-prompt-prefix TEXT`,
 `--extra-header KEY VALUE` (repeatable), `--extra-body JSON`,
 `--provider-options JSON`, `--aws-auth-refresh CMD` (Bedrock only: command run
 when AWS credentials expire), and `--session-affinity-header NAME`.
@@ -133,10 +133,8 @@ model small [<provider>/<id>] [flags]  # set the small slot; no arg prints it
   an error. `model add` requires the provider to already exist.
 - `model add` flags: `--name`, `--context-window N`, `--default-max-tokens N`,
   `--thinking always|never|toggleable`, `--supports-images BOOL`,
-  `--price-input F`, `--price-output F`, `--price-cache-create F`,
-  `--price-cache-hit F`, `--reasoning-effort low|medium|high`,
-  `--reasoning-level L` (repeatable, the tiers a family sells behind one
-  entry), `--max-attachments N`.
+  `--reasoning-effort low|medium|high|xhigh|max`, `--reasoning-level L`
+  (repeat to specify the efforts the API accepts), `--max-attachments N`.
 - `model large`/`model small` flags: `--think`, `--reasoning-effort`,
   `--max-tokens N`, `--temperature F`, `--top-p F`, `--top-k N`,
   `--frequency-penalty F`, `--presence-penalty F`, `--provider-options JSON`.

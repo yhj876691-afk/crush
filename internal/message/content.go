@@ -328,22 +328,20 @@ func (m *Message) DispatchReports() []SubAgentReport {
 }
 
 type Message struct {
-	ID                      string
-	Role                    MessageRole
-	SessionID               string
-	Parts                   []ContentPart
-	Model                   string
-	ModelName               string
-	Provider                string
-	CreatedAt               int64
-	UpdatedAt               int64
-	IsSummaryMessage        bool
-	PrismModelID            string
-	PrismModelName          string
-	PrismModelEffortID      string
-	PrismModelEffortName    string
-	PrismHypercreditSavings *float64
-	PrismDollarSavings      *float64
+	ID                   string
+	Role                 MessageRole
+	SessionID            string
+	Parts                []ContentPart
+	Model                string
+	ModelName            string
+	Provider             string
+	CreatedAt            int64
+	UpdatedAt            int64
+	IsSummaryMessage     bool
+	PrismModelID         string
+	PrismModelName       string
+	PrismModelEffortID   string
+	PrismModelEffortName string
 }
 
 func (m *Message) Content() TextContent {

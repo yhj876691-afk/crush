@@ -45,7 +45,7 @@ var footerSVG string
 var statsCmd = &cobra.Command{
 	Use:   "stats",
 	Short: "Show usage statistics",
-	Long:  "Generate and display usage statistics including token usage, costs, and activity patterns",
+	Long:  "Generate and display usage statistics including token usage and activity patterns",
 	RunE:  runStats,
 }
 
@@ -76,19 +76,17 @@ type TotalStats struct {
 	TotalPromptTokens     int64   `json:"total_prompt_tokens"`
 	TotalCompletionTokens int64   `json:"total_completion_tokens"`
 	TotalTokens           int64   `json:"total_tokens"`
-	TotalCost             float64 `json:"total_cost"`
 	TotalMessages         int64   `json:"total_messages"`
 	AvgTokensPerSession   float64 `json:"avg_tokens_per_session"`
 	AvgMessagesPerSession float64 `json:"avg_messages_per_session"`
 }
 
 type DailyUsage struct {
-	Day              string  `json:"day"`
-	PromptTokens     int64   `json:"prompt_tokens"`
-	CompletionTokens int64   `json:"completion_tokens"`
-	TotalTokens      int64   `json:"total_tokens"`
-	Cost             float64 `json:"cost"`
-	SessionCount     int64   `json:"session_count"`
+	Day              string `json:"day"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+	TotalTokens      int64  `json:"total_tokens"`
+	SessionCount     int64  `json:"session_count"`
 }
 
 type ModelUsage struct {
@@ -111,10 +109,9 @@ type DayOfWeekUsage struct {
 }
 
 type DailyActivity struct {
-	Day          string  `json:"day"`
-	SessionCount int64   `json:"session_count"`
-	TotalTokens  int64   `json:"total_tokens"`
-	Cost         float64 `json:"cost"`
+	Day          string `json:"day"`
+	SessionCount int64  `json:"session_count"`
+	TotalTokens  int64  `json:"total_tokens"`
 }
 
 type ToolUsage struct {
@@ -407,7 +404,6 @@ func mergeStats(projectStats []ProjectStats) *Stats {
 		merged.Total.TotalPromptTokens += s.Total.TotalPromptTokens
 		merged.Total.TotalCompletionTokens += s.Total.TotalCompletionTokens
 		merged.Total.TotalTokens += s.Total.TotalTokens
-		merged.Total.TotalCost += s.Total.TotalCost
 		merged.Total.TotalMessages += s.Total.TotalMessages
 
 		// Aggregate daily usage.
@@ -417,7 +413,6 @@ func mergeStats(projectStats []ProjectStats) *Stats {
 			existing.PromptTokens += d.PromptTokens
 			existing.CompletionTokens += d.CompletionTokens
 			existing.TotalTokens += d.TotalTokens
-			existing.Cost += d.Cost
 			existing.SessionCount += d.SessionCount
 			dailyUsageMap[d.Day] = existing
 		}
@@ -457,7 +452,6 @@ func mergeStats(projectStats []ProjectStats) *Stats {
 			existing.Day = r.Day
 			existing.SessionCount += r.SessionCount
 			existing.TotalTokens += r.TotalTokens
-			existing.Cost += r.Cost
 			recentActivityMap[r.Day] = existing
 		}
 
@@ -548,7 +542,6 @@ func gatherStats(ctx context.Context, conn *sql.DB) (*Stats, error) {
 		TotalPromptTokens:     toInt64(total.TotalPromptTokens),
 		TotalCompletionTokens: toInt64(total.TotalCompletionTokens),
 		TotalTokens:           toInt64(total.TotalPromptTokens) + toInt64(total.TotalCompletionTokens),
-		TotalCost:             toFloat64(total.TotalCost),
 		TotalMessages:         toInt64(total.TotalMessages),
 		AvgTokensPerSession:   toFloat64(total.AvgTokensPerSession),
 		AvgMessagesPerSession: toFloat64(total.AvgMessagesPerSession),
@@ -567,7 +560,6 @@ func gatherStats(ctx context.Context, conn *sql.DB) (*Stats, error) {
 			PromptTokens:     prompt,
 			CompletionTokens: completion,
 			TotalTokens:      prompt + completion,
-			Cost:             d.Cost.Float64,
 			SessionCount:     d.SessionCount,
 		})
 	}
@@ -622,7 +614,6 @@ func gatherStats(ctx context.Context, conn *sql.DB) (*Stats, error) {
 			Day:          fmt.Sprintf("%v", r.Day),
 			SessionCount: r.SessionCount,
 			TotalTokens:  nullFloat64ToInt64(r.TotalTokens),
-			Cost:         r.Cost.Float64,
 		})
 	}
 

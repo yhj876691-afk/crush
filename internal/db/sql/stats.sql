@@ -3,7 +3,6 @@ SELECT
     date(created_at, 'unixepoch') as day,
     SUM(prompt_tokens) as prompt_tokens,
     SUM(completion_tokens) as completion_tokens,
-    SUM(cost) as cost,
     COUNT(*) as session_count
 FROM sessions
 WHERE parent_session_id IS NULL
@@ -45,7 +44,6 @@ SELECT
     COUNT(*) as total_sessions,
     COALESCE(SUM(prompt_tokens), 0) as total_prompt_tokens,
     COALESCE(SUM(completion_tokens), 0) as total_completion_tokens,
-    COALESCE(SUM(cost), 0) as total_cost,
     COALESCE(SUM(message_count), 0) as total_messages,
     COALESCE(AVG(prompt_tokens + completion_tokens), 0) as avg_tokens_per_session,
     COALESCE(AVG(message_count), 0) as avg_messages_per_session
@@ -56,8 +54,7 @@ WHERE parent_session_id IS NULL;
 SELECT
     date(created_at, 'unixepoch') as day,
     COUNT(*) as session_count,
-    SUM(prompt_tokens + completion_tokens) as total_tokens,
-    SUM(cost) as cost
+    SUM(prompt_tokens + completion_tokens) as total_tokens
 FROM sessions
 WHERE parent_session_id IS NULL
   AND created_at >= strftime('%s', 'now', '-30 days')

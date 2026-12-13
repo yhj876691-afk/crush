@@ -140,6 +140,7 @@ type (
 	// has been selected.
 	ActionSelectReasoningEffort struct {
 		Effort string
+		Pick   ActionSelectModel
 	}
 	// ActionSelectMode switches to the mode picked in the mode menu.
 	ActionSelectMode struct {

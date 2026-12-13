@@ -9,26 +9,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFormatTokensAndCostPrefixesEstimatedUsage(t *testing.T) {
+func TestFormatTokensAndPercentagePrefixesEstimatedUsage(t *testing.T) {
 	t.Parallel()
 
 	sty := styles.CharmtonePantera()
 
-	rendered := formatTokensAndCost(&sty, 120, 1000, 0, true)
+	rendered := formatTokensAndPercentage(&sty, 120, 1000, true)
 	actual := ansi.Strip(rendered)
 
 	require.Contains(t, actual, "~12%")
 	require.Contains(t, actual, "(120)")
-	require.Contains(t, actual, "$0.00")
+	require.NotContains(t, actual, "$0.00")
 	require.True(t, strings.Contains(rendered, sty.ModelInfo.TokenPercentage.Render("~12%")))
 }
 
-func TestFormatTokensAndCostOmitsEstimatedPrefix(t *testing.T) {
+func TestFormatTokensAndPercentageOmitsEstimatedPrefix(t *testing.T) {
 	t.Parallel()
 
 	sty := styles.CharmtonePantera()
 
-	actual := ansi.Strip(formatTokensAndCost(&sty, 120, 1000, 0, false))
+	actual := ansi.Strip(formatTokensAndPercentage(&sty, 120, 1000, false))
 
 	require.Contains(t, actual, "12%")
 	require.NotContains(t, actual, "~12%")

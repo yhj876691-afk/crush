@@ -134,9 +134,6 @@ func agentStatusRows(sty *styles.Styles, result *message.ToolResult, width int) 
 		if a.Access == "write" {
 			facts = append(facts, "can write")
 		}
-		if a.Cost > 0 {
-			facts = append(facts, fmt.Sprintf("$%.2f", a.Cost))
-		}
 		row := fmt.Sprintf("%s %s  %s",
 			agentStateIcon(sty, a.State),
 			names[i]+strings.Repeat(" ", nameWidth-lipgloss.Width(names[i])),

@@ -466,7 +466,6 @@ func outputSessionJSON(w io.Writer, sess session.Session, msgs []*message.Messag
 			Title:            sess.Title,
 			Created:          time.Unix(sess.CreatedAt, 0).Format(time.RFC3339),
 			Modified:         time.Unix(sess.UpdatedAt, 0).Format(time.RFC3339),
-			Cost:             sess.Cost,
 			PromptTokens:     sess.PromptTokens,
 			CompletionTokens: sess.CompletionTokens,
 			TotalTokens:      sess.PromptTokens + sess.CompletionTokens,
@@ -621,7 +620,6 @@ type sessionShowMeta struct {
 	Title            string             `json:"title"`
 	Created          string             `json:"created"`
 	Modified         string             `json:"modified"`
-	Cost             float64            `json:"cost"`
 	PromptTokens     int64              `json:"prompt_tokens"`
 	CompletionTokens int64              `json:"completion_tokens"`
 	TotalTokens      int64              `json:"total_tokens"`

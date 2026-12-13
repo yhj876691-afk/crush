@@ -26,7 +26,6 @@ provider add example-sub \
   --name "Example Subscription" \
   --type anthropic \
   --base-url "https://api.example.com" \
-  --flat-rate true \
   --extra-header anthropic-beta "oauth-2025-04-20" \
   --usage-url "https://api.example.com/v1internal:retrieveUserQuotaSummary" \
   --usage-method POST \
@@ -69,7 +68,6 @@ model add example-sub/cld-sonnet-9 \
 	require.Equal(t, "Example Subscription", pc.Name)
 	require.Equal(t, "messages", string(pc.Type))
 	require.Equal(t, "https://api.example.com", pc.BaseURL)
-	require.True(t, pc.FlatRate, "a flat monthly plan must not accumulate per-token cost")
 	require.Equal(t, "oauth-2025-04-20", pc.ExtraHeaders["anthropic-beta"])
 
 	require.True(t, pc.UsesOAuth(), "the OAuth block is what makes crush login work")

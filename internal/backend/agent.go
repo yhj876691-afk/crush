@@ -153,7 +153,7 @@ func (b *Backend) GetAgentInfo(workspaceID string) (proto.AgentInfo, error) {
 	if coord := ws.Coordinator(); coord != nil {
 		m := coord.Model()
 		agentInfo = proto.AgentInfo{
-			Model:     m.CatwalkCfg,
+			Model:     config.ModelFromCatwalk(m.CatwalkCfg),
 			ModelCfg:  m.ModelCfg,
 			IsBusy:    coord.IsBusy(),
 			IsReady:   true,

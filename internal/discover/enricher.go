@@ -7,7 +7,7 @@ import (
 	"charm.land/catwalk/v3/pkg/catwalk"
 )
 
-// Enricher fills in model metadata (context window, max tokens, pricing,
+// Enricher fills in model metadata (context window, max tokens,
 // etc.) for discovered models. Providers that expose richer endpoints
 // beyond /v1/models can register an Enricher to populate fields that the
 // standard listing endpoint omits.

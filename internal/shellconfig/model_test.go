@@ -69,18 +69,15 @@ model add openai/gpt-x --name "second"`)
 	require.Equal(t, "second", models[0].(map[string]any)["name"])
 }
 
-func TestModelAddPricingFlags(t *testing.T) {
+func TestModelAddReasoningEffort(t *testing.T) {
 	t.Parallel()
 
-	result := loadScript(t, `provider add anthropic --api-key k
-model add anthropic/claude-x --price-input 3 --price-output 15 --price-cache-create 3.75 --price-cache-hit 0.3`)
-
-	model := result["providers"].(map[string]any)["anthropic"].(map[string]any)["models"].([]any)[0].(map[string]any)
-	pricing := model["pricing"].(map[string]any)
-	require.Equal(t, 3.0, pricing["input"])
-	require.Equal(t, 15.0, pricing["output"])
-	require.Equal(t, 3.75, pricing["cache_create"])
-	require.Equal(t, 0.3, pricing["cache_hit"])
+	result := loadScript(t, `provider add example --api-key k
+model add example/m --reasoning-effort xhigh
+model large example/m --reasoning-effort max`)
+	model := result["providers"].(map[string]any)["example"].(map[string]any)["models"].([]any)[0].(map[string]any)
+	require.Equal(t, "xhigh", model["reasoning"].(map[string]any)["default_effort_level"])
+	require.Equal(t, "max", result["models"].(map[string]any)["large"].(map[string]any)["reasoning_effort"])
 }
 
 func TestModelAddRejectsLegacyPricingFlags(t *testing.T) {

@@ -29,13 +29,6 @@ function formatCompact(n) {
   return Math.round(n).toString();
 }
 
-function formatCost(n) {
-  if (n >= 1000) {
-    return "$" + Math.round(n).toLocaleString();
-  }
-  return "$" + n.toFixed(2);
-}
-
 function formatDate(dateStr) {
   // SQL returns UTC dates (YYYY-MM-DD); convert to local date.
   const utc = new Date(dateStr + "T00:00:00Z");
@@ -85,9 +78,6 @@ document.getElementById("total-messages").textContent = formatCompact(
 );
 document.getElementById("total-tokens").textContent = formatCompact(
   stats.total.total_tokens,
-);
-document.getElementById("total-cost").textContent = formatCost(
-  stats.total.total_cost,
 );
 document.getElementById("avg-tokens").innerHTML =
   '<span title="Average">x̅</span> ' +
@@ -372,9 +362,7 @@ if (stats.usage_by_day?.length > 0) {
       d.prompt_tokens,
     )}</td><td>${formatNumber(
       d.completion_tokens,
-    )}</td><td>${formatNumber(d.total_tokens)}</td><td>${formatCost(
-      d.cost,
-    )}</td>`;
+    )}</td><td>${formatNumber(d.total_tokens)}</td>`;
     fragment.appendChild(row);
   });
   tableBody.appendChild(fragment);
@@ -394,7 +382,6 @@ if (projectStats && projectStats.length > 1) {
             <th>Sessions</th>
             <th>Messages</th>
             <th>Tokens</th>
-            <th>Cost</th>
           </tr>
         </thead>
         <tbody></tbody>
@@ -409,9 +396,8 @@ if (projectStats && projectStats.length > 1) {
     const projectTableBody = document.querySelector("#project-table tbody");
     const fragment = document.createDocumentFragment();
 
-    // Sort by total cost descending
     const sortedProjects = [...projectStats].sort(
-      (a, b) => b.stats.total.total_cost - a.stats.total.total_cost,
+      (a, b) => b.stats.total.total_tokens - a.stats.total.total_tokens,
     );
 
     sortedProjects.forEach((p) => {
@@ -427,7 +413,6 @@ if (projectStats && projectStats.length > 1) {
         <td>${formatNumber(p.stats.total.total_sessions)}</td>
         <td>${formatNumber(p.stats.total.total_messages)}</td>
         <td>${formatNumber(p.stats.total.total_tokens)}</td>
-        <td>${formatCost(p.stats.total.total_cost)}</td>
       `;
       fragment.appendChild(row);
     });

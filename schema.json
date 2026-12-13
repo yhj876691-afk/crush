@@ -632,16 +632,14 @@
     "Model": {
       "properties": {
         "id": {
-          "type": "string"
+          "type": "string",
+          "description": "Model identifier used by the provider API"
         },
         "type": {
           "type": "string"
         },
         "name": {
           "type": "string"
-        },
-        "pricing": {
-          "$ref": "#/$defs/Pricing"
         },
         "context_window": {
           "type": "integer"
@@ -976,28 +974,6 @@
       "additionalProperties": false,
       "type": "object"
     },
-    "Pricing": {
-      "properties": {
-        "input": {
-          "type": "number"
-        },
-        "output": {
-          "type": "number"
-        },
-        "cache_create": {
-          "type": "number"
-        },
-        "cache_hit": {
-          "type": "number"
-        }
-      },
-      "additionalProperties": false,
-      "type": "object",
-      "required": [
-        "input",
-        "output"
-      ]
-    },
     "PromptPaths": {
       "additionalProperties": {
         "type": "string"
@@ -1089,10 +1065,6 @@
           "type": "string",
           "description": "Shell command to run when AWS credentials expire (Bedrock only)."
         },
-        "flat_rate": {
-          "type": "boolean",
-          "description": "Flat-rate mode for this provider"
-        },
         "models": {
           "items": {
             "$ref": "#/$defs/Model"
@@ -1146,9 +1118,11 @@
           "enum": [
             "low",
             "medium",
-            "high"
+            "high",
+            "xhigh",
+            "max"
           ],
-          "description": "Reasoning effort level for OpenAI models that support it"
+          "description": "Reasoning effort level supported by the selected model"
         },
         "think": {
           "type": "boolean",

@@ -83,6 +83,7 @@ func init() {
 	addPromptFlag(rootCmd.PersistentFlags())
 	rootCmd.Flags().StringP("session", "s", "", "Continue a previous session by ID")
 	rootCmd.Flags().BoolP("continue", "C", false, "Continue the most recent session")
+	rootCmd.Flags().String("reasoning-effort", "", "Set the default reasoning effort or override the resumed session (low, medium, high, xhigh, max)")
 	rootCmd.MarkFlagsMutuallyExclusive("session", "continue")
 	// A clean start has no data of its own to point elsewhere, no server to
 	// share, and no saved sessions to continue.
@@ -173,6 +174,23 @@ crush --continue
 				return err
 			}
 			sessionID = sess.ID
+		}
+
+		if cmd.Flags().Changed("reasoning-effort") {
+			effort, _ := cmd.Flags().GetString("reasoning-effort")
+			if continueLast {
+				sessions, err := ws.ListSessions(cmd.Context())
+				if err != nil {
+					return err
+				}
+				if len(sessions) == 0 {
+					return errors.New("no sessions found to continue")
+				}
+				sessionID, continueLast = sessions[0].ID, false
+			}
+			if err := setInteractiveEffort(cmd.Context(), ws, sessionID, effort); err != nil {
+				return err
+			}
 		}
 
 		com := common.DefaultCommon(ws)
@@ -1448,10 +1466,32 @@ func MaybePrependStdin(prompt string) (string, error) {
 	return string(bts) + "\n\n" + prompt, nil
 }
 
-// resolveWorkspaceSessionID resolves a session ID that may be a full
-// UUID, full hash, or hash prefix. Works against the Workspace
-// interface so both local and client/server paths get hash prefix
-// support.
+// setInteractiveEffort changes the selected model's default unless the
+// caller requested a specific session, which may run a different model.
+func setInteractiveEffort(ctx context.Context, ws workspace.Workspace, sessionID, effort string) error {
+	cfg := ws.Config()
+	sel := cfg.Models[config.SelectedModelTypeLarge]
+	if sessionID != "" {
+		_, model := ws.AgentSessionStatus(sessionID)
+		sel = model.ModelCfg
+	}
+	if sel.Model == "" || cfg.Providers == nil {
+		return errors.New("configure a model before setting reasoning effort")
+	}
+	if err := cfg.ValidateReasoningEffort(sel.Provider, sel.Model, effort); err != nil {
+		return err
+	}
+	sel.ReasoningEffort = effort
+	if sessionID != "" {
+		return ws.SetSessionModel(ctx, sessionID, sel)
+	}
+	if err := ws.UpdatePreferredModel(config.ScopeGlobal, config.SelectedModelTypeLarge, sel); err != nil {
+		return err
+	}
+	return ws.UpdateAgentModel(ctx)
+}
+
+// resolveWorkspaceSessionID accepts a full UUID, hash or hash prefix.
 func resolveWorkspaceSessionID(ctx context.Context, ws workspace.Workspace, id string) (session.Session, error) {
 	if sess, err := ws.GetSession(ctx, id); err == nil {
 		return sess, nil

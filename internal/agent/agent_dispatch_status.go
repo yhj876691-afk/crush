@@ -317,7 +317,6 @@ type AgentStatusSummary struct {
 	Timing    string        `json:"timing,omitempty"` // "for 2m" or "5m ago".
 	Access    string        `json:"access"`
 	ToolCalls int           `json:"tool_calls"`
-	Cost      float64       `json:"cost,omitempty"`
 }
 
 // summarizeDispatch reads one subagent's state. The registry is the
@@ -329,7 +328,6 @@ func (c *coordinator) summarizeDispatch(parentSessionID string, record *dispatch
 		State:     SubagentFinished,
 		Access:    record.Access,
 		ToolCalls: activity.toolCalls,
-		Cost:      activity.cost,
 	}
 	if record.LastReport != nil && record.LastReport.Failed {
 		sum.State = SubagentFailed
@@ -373,9 +371,6 @@ func (c *coordinator) describeDispatch(ctx context.Context, parentSessionID stri
 		fmt.Fprintf(&sb, " %s", sum.Timing)
 	}
 	fmt.Fprintf(&sb, ", %s access, %d tool calls", sum.Access, sum.ToolCalls)
-	if sum.Cost > 0 {
-		fmt.Fprintf(&sb, ", $%.2f", sum.Cost)
-	}
 	if activity.lastCall != "" {
 		fmt.Fprintf(&sb, "\n  latest: %s", activity.lastCall)
 	}
@@ -405,14 +400,10 @@ type subAgentProgress struct {
 	lastCall    string
 	recentCalls []string
 	lastText    string
-	cost        float64
 }
 
 func (c *coordinator) subAgentActivity(ctx context.Context, sessionID string) subAgentProgress {
 	var progress subAgentProgress
-	if session, err := c.sessions.Get(ctx, sessionID); err == nil {
-		progress.cost = session.Cost
-	}
 	msgs, err := c.messages.List(ctx, sessionID)
 	if err != nil {
 		return progress

@@ -6,12 +6,10 @@ INSERT INTO sessions (
     message_count,
     prompt_tokens,
     completion_tokens,
-    cost,
     summary_message_id,
     updated_at,
     created_at
 ) VALUES (
-    ?,
     ?,
     ?,
     ?,
@@ -53,7 +51,6 @@ SET
     summary_cut_message_id = ?,
     prev_summary_message_id = ?,
     prev_summary_cut_message_id = ?,
-    cost = ?,
     todos = ?
 WHERE id = ?
 RETURNING *;
@@ -70,7 +67,6 @@ SET
     title = ?,
     prompt_tokens = prompt_tokens + ?,
     completion_tokens = completion_tokens + ?,
-    cost = cost + ?,
     updated_at = strftime('%s', 'now')
 WHERE id = ?;
 

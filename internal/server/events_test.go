@@ -360,9 +360,6 @@ func TestMessageToProtoPrismModel(t *testing.T) {
 		PrismModelName:       "GLM 5.3",
 		PrismModelEffortID:   "high",
 		PrismModelEffortName: "High",
-
-		PrismHypercreditSavings: ptrFloat(1.5),
-		PrismDollarSavings:      ptrFloat(0.002),
 	}
 
 	got := messageToProto(src)
@@ -370,13 +367,7 @@ func TestMessageToProtoPrismModel(t *testing.T) {
 	require.Equal(t, "GLM 5.3", got.PrismModelName)
 	require.Equal(t, "high", got.PrismModelEffortID)
 	require.Equal(t, "High", got.PrismModelEffortName)
-	require.NotNil(t, got.PrismHypercreditSavings)
-	require.Equal(t, 1.5, *got.PrismHypercreditSavings)
-	require.NotNil(t, got.PrismDollarSavings)
-	require.Equal(t, 0.002, *got.PrismDollarSavings)
 }
-
-func ptrFloat(v float64) *float64 { return &v }
 
 func TestToolProgressToProto_RoundTrip(t *testing.T) {
 	t.Parallel()

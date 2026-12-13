@@ -33,7 +33,6 @@ import (
 	"charm.land/fantasy/providers/bedrock"
 	"charm.land/fantasy/providers/google"
 	"charm.land/fantasy/providers/openai"
-	"charm.land/fantasy/providers/openrouter"
 	"charm.land/fantasy/providers/vercel"
 	"charm.land/lipgloss/v2"
 	"charm.land/tone"
@@ -223,7 +222,6 @@ type Model struct {
 	Model      fantasy.LanguageModel
 	CatwalkCfg catwalk.Model
 	ModelCfg   config.SelectedModel
-	FlatRate   bool
 	// ProviderName is the provider's display name, such as "GitHub Copilot".
 	ProviderName string
 	// SystemPromptPrefix is the provider's configured system prompt prefix.
@@ -1342,7 +1340,6 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 			}
 			currentAssistant.AddFinish(finishReason, finishMessage, finishDetails)
 			setPrismModel(currentAssistant, extractPrismModel(stepResult.ProviderMetadata))
-			currentAssistant.PrismHypercreditSavings, currentAssistant.PrismDollarSavings = extractPrismSavings(stepResult.ProviderMetadata)
 			sessionLock.Lock()
 			defer sessionLock.Unlock()
 
@@ -1351,8 +1348,7 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 				return getSessionErr
 			}
 			usage, estimated := fallbackStepUsage(stepMessages, stepResult)
-			pricingModel := a.modelForStepCost(largeModel, stepResult.ProviderMetadata)
-			a.updateSessionUsage(pricingModel, &updatedSession, usage, a.openrouterCost(stepResult.ProviderMetadata), estimated)
+			updateSessionUsage(&updatedSession, usage, estimated)
 			_, sessionErr := a.sessions.Save(ctx, updatedSession)
 			if sessionErr != nil {
 				return sessionErr
@@ -1960,25 +1956,9 @@ func (a *sessionAgent) runSummarize(ctx context.Context, largeModel Model, sessi
 		Observed:         appendixCount,
 	}.Render())
 
-	// A rendered checkpoint never reached a model, so it has no steps to price
-	// and no usage to bill. Either way the session's counters are set below
-	// from the request the checkpoint produces, and marked estimated.
-	var overrideCost *float64
 	if resp != nil {
 		for _, step := range resp.Steps {
 			setPrismModel(&summaryMessage, extractPrismModel(step.ProviderMetadata))
-			summaryMessage.PrismHypercreditSavings, summaryMessage.PrismDollarSavings = extractPrismSavings(step.ProviderMetadata)
-			stepCost := a.openrouterCost(step.ProviderMetadata)
-			if stepCost != nil {
-				newCost := *stepCost
-				if overrideCost != nil {
-					newCost += *overrideCost
-				}
-				overrideCost = &newCost
-			}
-		}
-		if hyperCost := a.hyperStepsCost(largeModel, resp.Steps); hyperCost != nil {
-			overrideCost = hyperCost
 		}
 
 		// A compaction summary that stopped short is the record the session
@@ -1999,7 +1979,7 @@ func (a *sessionAgent) runSummarize(ctx context.Context, largeModel Model, sessi
 	}
 
 	if resp != nil {
-		a.updateSessionUsage(largeModel, &currentSession, resp.TotalUsage, overrideCost, false)
+		updateSessionUsage(&currentSession, resp.TotalUsage, false)
 	}
 	preview := compaction.Preview{
 		CheckpointID: summaryMessage.ID,
@@ -2759,7 +2739,6 @@ func (a *sessionAgent) generateTitle(ctx context.Context, sessionID string, user
 
 	var resp *fantasy.AgentResult
 	var err error
-	var model Model
 	var success bool
 	for _, attempt := range attempts {
 		tok := int64(40)
@@ -2773,7 +2752,6 @@ func (a *sessionAgent) generateTitle(ctx context.Context, sessionID string, user
 		streamCall.Headers = sessionHeaders(sessionID, attempt.model.SessionAffinityHeader)
 		resp, err = agent.Stream(ctx, streamCall)
 		if err == nil && resp.Response.FinishReason != fantasy.FinishReasonLength {
-			model = attempt.model
 			slog.Debug("Generated title with " + attempt.name + " model")
 			success = true
 			break
@@ -2810,58 +2788,17 @@ func (a *sessionAgent) generateTitle(ctx context.Context, sessionID string, user
 		title = cmp.Or(fallback, DefaultSessionName)
 	}
 
-	// Calculate usage and cost.
-	var overrideCost *float64
-	for _, step := range resp.Steps {
-		stepCost := a.openrouterCost(step.ProviderMetadata)
-		if stepCost != nil {
-			newCost := *stepCost
-			if overrideCost != nil {
-				newCost += *overrideCost
-			}
-			overrideCost = &newCost
-		}
-	}
-	if hyperCost := a.hyperStepsCost(model, resp.Steps); hyperCost != nil {
-		overrideCost = hyperCost
-	}
-
-	cost := usageCost(model.CatwalkCfg.Pricing, resp.TotalUsage)
-
-	// Use override cost if available (e.g., from OpenRouter or Hyper Prism).
-	if overrideCost != nil {
-		cost = *overrideCost
-	}
-
-	// Skip cost accumulation
-	if model.FlatRate {
-		cost = 0
-	}
-
 	promptTokens := contextTokens(resp.TotalUsage)
 	completionTokens := resp.TotalUsage.OutputTokens
 
 	// Atomically update only title and usage fields to avoid overriding other
 	// concurrent session updates.
-	saveErr := a.sessions.UpdateTitleAndUsage(ctx, sessionID, title, promptTokens, completionTokens, cost)
+	saveErr := a.sessions.UpdateTitleAndUsage(ctx, sessionID, title, promptTokens, completionTokens)
 	if saveErr != nil {
 		slog.Error("Failed to save session title and usage", "error", saveErr)
 		return
 	}
 	titleSaved = true
-}
-
-func (a *sessionAgent) openrouterCost(metadata fantasy.ProviderMetadata) *float64 {
-	openrouterMetadata, ok := metadata[openrouter.Name]
-	if !ok {
-		return nil
-	}
-
-	opts, ok := openrouterMetadata.(*openrouter.ProviderMetadata)
-	if !ok {
-		return nil
-	}
-	return &opts.Usage.Cost
 }
 
 // prismModel describes the model that actually served a turn, as reported
@@ -2921,98 +2858,10 @@ func (a *sessionAgent) modelDisplayName(model config.SelectedModel) string {
 	return model.Model
 }
 
-func (a *sessionAgent) modelForStepCost(model Model, metadata fantasy.ProviderMetadata) Model {
-	if model.ModelCfg.Provider != hyper.Name || a.cfg == nil {
-		return model
-	}
-	routedModelID := extractPrismModel(metadata).ID
-	if routedModelID == "" {
-		return model
-	}
-	cfg := a.cfg.Config()
-	if cfg == nil {
-		return model
-	}
-	routedModel := cfg.GetModel(hyper.Name, routedModelID)
-	if routedModel == nil {
-		return model
-	}
-	model.CatwalkCfg = *routedModel
-	return model
-}
-
-func (a *sessionAgent) hyperStepsCost(model Model, steps []fantasy.StepResult) *float64 {
-	if model.ModelCfg.Provider != hyper.Name || len(steps) == 0 {
-		return nil
-	}
-	var cost float64
-	for _, step := range steps {
-		pricingModel := a.modelForStepCost(model, step.ProviderMetadata)
-		cost += usageCost(pricingModel.CatwalkCfg.Pricing, step.Usage)
-	}
-	return &cost
-}
-
-// extractPrismSavings returns the hypercredit and dollar savings from
-// routing the turn through the Hyper Prism model router, as reported by
-// its savings trailers, or nil when not reported or malformed.
-func extractPrismSavings(metadata fantasy.ProviderMetadata) (hypercredits, dollars *float64) {
-	openaiMeta, ok := metadata[openai.Name]
-	if !ok {
-		return nil, nil
-	}
-	pm, ok := openaiMeta.(*openai.ProviderMetadata)
-	if !ok {
-		return nil, nil
-	}
-	return extraFieldFloat(pm, hyper.PrismHypercreditSavingsField), extraFieldFloat(pm, hyper.PrismDollarSavingsField)
-}
-
-func extraFieldFloat(pm *openai.ProviderMetadata, key string) *float64 {
-	var value string
-	if !pm.ExtraField(key, &value) {
-		return nil
-	}
-	parsed, err := strconv.ParseFloat(value, 64)
-	if err != nil {
-		slog.Warn("Could not parse Prism savings", "key", key, "value", value, "error", err)
-		return nil
-	}
-	return &parsed
-}
-
-func usageCost(pricing catwalk.Pricing, usage fantasy.Usage) float64 {
-	return pricing.CacheCreate/1e6*float64(usage.CacheCreationTokens) +
-		pricing.CacheHit/1e6*float64(usage.CacheReadTokens) +
-		pricing.Input/1e6*float64(usage.InputTokens) +
-		pricing.Output/1e6*float64(usage.OutputTokens)
-}
-
-func (a *sessionAgent) updateSessionUsage(model Model, session *session.Session, usage fantasy.Usage, overrideCost *float64, estimated bool) {
+func updateSessionUsage(session *session.Session, usage fantasy.Usage, estimated bool) {
 	if !usageIsZero(usage) {
 		session.EstimatedUsage = estimated
 	}
-
-	cost := usageCost(model.CatwalkCfg.Pricing, usage)
-
-	if !estimated {
-	}
-
-	if estimated {
-		cost = 0
-	} else {
-		// Use override cost if available (e.g., from OpenRouter).
-		if overrideCost != nil {
-			cost = *overrideCost
-		}
-
-		// Skip cost accumulation
-		if model.FlatRate {
-			cost = 0
-		}
-	}
-
-	session.Cost += cost
 	updateSessionTokenCounters(session, usage)
 }
 

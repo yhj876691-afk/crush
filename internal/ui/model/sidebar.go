@@ -1,8 +1,6 @@
 package model
 
 import (
-	"cmp"
-	"fmt"
 	"image"
 	"strings"
 	"unsafe"
@@ -17,7 +15,7 @@ import (
 )
 
 // modelInfo renders the current model information including reasoning
-// settings and context usage/cost for the sidebar.
+// settings and context usage for the sidebar.
 func (m *UI) modelInfo(width int) string {
 	model := m.selectedLargeModel()
 	reasoningInfo := ""
@@ -31,17 +29,12 @@ func (m *UI) modelInfo(width int) string {
 		if ok {
 			providerName = providerConfig.Name
 
-			// Only check reasoning if model can reason
-			if model.CatwalkCfg.CanReason() {
-				if len(model.CatwalkCfg.Reasoning.EffortLevels) == 0 {
-					if model.ModelCfg.Think {
-						reasoningInfo = "Thinking On"
-					} else {
-						reasoningInfo = "Thinking Off"
-					}
-				} else {
-					reasoningEffort := cmp.Or(model.ModelCfg.ReasoningEffort, model.CatwalkCfg.Reasoning.DefaultEffortLevel)
-					reasoningInfo = fmt.Sprintf("Reasoning %s", common.FormatReasoningEffort(reasoningEffort))
+			if effort := config.EffectiveReasoningEffort(model.CatwalkCfg, model.ModelCfg.ReasoningEffort); effort != "" {
+				reasoningInfo = "Reasoning " + common.FormatReasoningEffort(effort)
+			} else if model.CatwalkCfg.CanReason() {
+				reasoningInfo = "Thinking Off"
+				if model.ModelCfg.Think {
+					reasoningInfo = "Thinking On"
 				}
 			}
 		}
@@ -51,7 +44,6 @@ func (m *UI) modelInfo(width int) string {
 	if model != nil && m.session != nil {
 		modelContext = &common.ModelContextInfo{
 			ContextUsed:    m.session.CompletionTokens + m.session.PromptTokens,
-			Cost:           m.session.Cost,
 			ModelContext:   model.CatwalkCfg.ContextWindow,
 			EstimatedUsage: m.session.EstimatedUsage,
 		}

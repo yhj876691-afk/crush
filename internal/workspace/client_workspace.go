@@ -410,7 +410,7 @@ func agentInfoReadyErr(info *proto.AgentInfo, err error) error {
 func agentInfoModel(info *proto.AgentInfo) AgentModel {
 	return AgentModel{
 		Agent:      info.MainAgent,
-		CatwalkCfg: info.Model,
+		CatwalkCfg: info.Model.Catwalk(),
 		ModelCfg:   info.ModelCfg,
 	}
 }
@@ -493,7 +493,7 @@ func (w *ClientWorkspace) AgentSessionStatus(sessionID string) (busy bool, model
 	if err != nil {
 		return false, AgentModel{}
 	}
-	return info.IsBusy, AgentModel{CatwalkCfg: info.Model, ModelCfg: info.ModelCfg}
+	return info.IsBusy, AgentModel{CatwalkCfg: info.Model.Catwalk(), ModelCfg: info.ModelCfg}
 }
 
 func (w *ClientWorkspace) InitCoderAgent(ctx context.Context) error {
@@ -1790,7 +1790,6 @@ func protoToSession(s proto.Session) session.Session {
 		PromptTokens:     s.PromptTokens,
 		CompletionTokens: s.CompletionTokens,
 		EstimatedUsage:   s.EstimatedUsage,
-		Cost:             s.Cost,
 		Todos:            protoToTodos(s.Todos),
 		Channel:          s.Channel,
 		CreatedAt:        s.CreatedAt,
@@ -1827,21 +1826,19 @@ func protoToFile(f proto.File) history.File {
 
 func protoToMessage(m proto.Message) message.Message {
 	msg := message.Message{
-		ID:                      m.ID,
-		SessionID:               m.SessionID,
-		Role:                    message.MessageRole(m.Role),
-		Model:                   m.Model,
-		ModelName:               m.ModelName,
-		Provider:                m.Provider,
-		PrismModelID:            m.PrismModelID,
-		PrismModelName:          m.PrismModelName,
-		PrismModelEffortID:      m.PrismModelEffortID,
-		PrismModelEffortName:    m.PrismModelEffortName,
-		PrismHypercreditSavings: m.PrismHypercreditSavings,
-		PrismDollarSavings:      m.PrismDollarSavings,
-		CreatedAt:               m.CreatedAt,
-		UpdatedAt:               m.UpdatedAt,
-		IsSummaryMessage:        m.IsSummaryMessage,
+		ID:                   m.ID,
+		SessionID:            m.SessionID,
+		Role:                 message.MessageRole(m.Role),
+		Model:                m.Model,
+		ModelName:            m.ModelName,
+		Provider:             m.Provider,
+		PrismModelID:         m.PrismModelID,
+		PrismModelName:       m.PrismModelName,
+		PrismModelEffortID:   m.PrismModelEffortID,
+		PrismModelEffortName: m.PrismModelEffortName,
+		CreatedAt:            m.CreatedAt,
+		UpdatedAt:            m.UpdatedAt,
+		IsSummaryMessage:     m.IsSummaryMessage,
 	}
 
 	for _, p := range m.Parts {
@@ -1932,7 +1929,6 @@ func sessionToProto(s session.Session) proto.Session {
 		PromptTokens:     s.PromptTokens,
 		CompletionTokens: s.CompletionTokens,
 		EstimatedUsage:   s.EstimatedUsage,
-		Cost:             s.Cost,
 		Todos:            todosToProto(s.Todos),
 		Channel:          s.Channel,
 		CreatedAt:        s.CreatedAt,

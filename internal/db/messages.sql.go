@@ -376,24 +376,20 @@ SET
     prism_model_name = ?,
     prism_model_effort_id = ?,
     prism_model_effort_name = ?,
-    prism_hypercredit_savings = ?,
-    prism_dollar_savings = ?,
     finished_at = ?,
     updated_at = strftime('%s', 'now')
 WHERE id = ?
 `
 
 type UpdateMessageParams struct {
-	Parts                   string          `json:"parts"`
-	ModelName               sql.NullString  `json:"model_name"`
-	PrismModelID            sql.NullString  `json:"prism_model_id"`
-	PrismModelName          sql.NullString  `json:"prism_model_name"`
-	PrismModelEffortID      sql.NullString  `json:"prism_model_effort_id"`
-	PrismModelEffortName    sql.NullString  `json:"prism_model_effort_name"`
-	PrismHypercreditSavings sql.NullFloat64 `json:"prism_hypercredit_savings"`
-	PrismDollarSavings      sql.NullFloat64 `json:"prism_dollar_savings"`
-	FinishedAt              sql.NullInt64   `json:"finished_at"`
-	ID                      string          `json:"id"`
+	Parts                string         `json:"parts"`
+	ModelName            sql.NullString `json:"model_name"`
+	PrismModelID         sql.NullString `json:"prism_model_id"`
+	PrismModelName       sql.NullString `json:"prism_model_name"`
+	PrismModelEffortID   sql.NullString `json:"prism_model_effort_id"`
+	PrismModelEffortName sql.NullString `json:"prism_model_effort_name"`
+	FinishedAt           sql.NullInt64  `json:"finished_at"`
+	ID                   string         `json:"id"`
 }
 
 func (q *Queries) UpdateMessage(ctx context.Context, arg UpdateMessageParams) error {
@@ -404,8 +400,6 @@ func (q *Queries) UpdateMessage(ctx context.Context, arg UpdateMessageParams) er
 		arg.PrismModelName,
 		arg.PrismModelEffortID,
 		arg.PrismModelEffortName,
-		arg.PrismHypercreditSavings,
-		arg.PrismDollarSavings,
 		arg.FinishedAt,
 		arg.ID,
 	)

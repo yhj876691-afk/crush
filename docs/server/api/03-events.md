@@ -12,7 +12,7 @@ keepalives, so a quiet workspace sends nothing at all.
 This is what the server sent when a session was created:
 
 ```json
-data: {"type":"session","payload":{"type":"created","payload":{"id":"bdc714a6-84b5-4c51-af63-4bf598e526ac","parent_session_id":"","title":"Fix the flaky test","message_count":0,"prompt_tokens":0,"completion_tokens":0,"summary_message_id":"","cost":0,"created_at":1794904807,"updated_at":1794904807,"is_busy":false,"attached_clients":0}}}
+data: {"type":"session","payload":{"type":"created","payload":{"id":"bdc714a6-84b5-4c51-af63-4bf598e526ac","parent_session_id":"","title":"Fix the flaky test","message_count":0,"prompt_tokens":0,"completion_tokens":0,"summary_message_id":"","created_at":1794904807,"updated_at":1794904807,"is_busy":false,"attached_clients":0}}}
 ```
 
 There are two layers. The outer `type` says what the event is about, and the

@@ -22,4 +22,4 @@ Supported API types are `completions`, `responses`, and `messages`. Additional f
 model add <provider>/<model-id> [--name NAME]
 ```
 
-Declare models explicitly. Additional model fields such as context window, token limit, pricing, reasoning, and capabilities can be set with the JSON configuration format. See [Custom Providers](/providers/custom).
+Declare models explicitly. Additional model fields such as context window, token limit, reasoning, and capabilities can be set with the JSON configuration format. See [Custom Providers](/providers/custom).

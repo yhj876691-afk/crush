@@ -3173,15 +3173,22 @@ func (m *UI) handleDialogAction(action dialog.Action) tea.Cmd {
 		m.dialog.CloseDialog(dialog.CommandsID)
 
 	case dialog.ActionSelectModel:
-		if cmd := m.handleSelectModel(msg); cmd != nil {
+		if cmd := m.handleSelectModel(msg, false); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
 	case dialog.ActionSelectReasoningEffort:
+		m.dialog.CloseDialog(dialog.ReasoningID)
+		if msg.Pick.ModelType != "" {
+			msg.Pick.Model.ReasoningEffort = msg.Effort
+			if cmd := m.handleSelectModel(msg.Pick, true); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+			break
+		}
 		cmds = append(cmds, m.updateCoderModel(func(model *config.SelectedModel) string {
 			model.ReasoningEffort = msg.Effort
 			return "Reasoning effort set to " + msg.Effort
 		}))
-		m.dialog.CloseDialog(dialog.ReasoningID)
 	case dialog.ActionPermissionResponse:
 		m.dialog.CloseDialog(dialog.PermissionsID)
 		switch msg.Action {
@@ -3341,7 +3348,7 @@ func (m *UI) updateCoderModel(change func(*config.SelectedModel) string) tea.Cmd
 	})
 }
 
-func (m *UI) handleSelectModel(msg dialog.ActionSelectModel) tea.Cmd {
+func (m *UI) handleSelectModel(msg dialog.ActionSelectModel, reasoningConfirmed bool) tea.Cmd {
 	var cmds []tea.Cmd
 
 	cfg := m.com.Config()
@@ -3354,6 +3361,27 @@ func (m *UI) handleSelectModel(msg dialog.ActionSelectModel) tea.Cmd {
 		return util.ReportError(errors.New("model unavailable, check crushrc or crush.json and restart"))
 	}
 	isOnboarding := m.state == uiOnboarding
+	if !reasoningConfirmed {
+		current := cfg.Models[msg.ModelType]
+		if msg.ModelType == config.SelectedModelTypeLarge {
+			if active, ok := m.currentModel(); ok {
+				current = active.ModelCfg
+			}
+		}
+		if current.Provider == providerID && current.Model == msg.Model.Model {
+			msg.Model = current
+		}
+		if selectedModel := cfg.GetModel(providerID, msg.Model.Model); selectedModel != nil && len(config.ReasoningLevels(*selectedModel)) > 0 {
+			reasoningDialog, err := dialog.NewReasoning(m.com, msg)
+			if err != nil {
+				return util.ReportError(err)
+			}
+			m.dialog.OpenDialog(reasoningDialog)
+			return nil
+		}
+	} else if err := cfg.ValidateReasoningEffort(providerID, msg.Model.Model, msg.Model.ReasoningEffort); err != nil {
+		return util.ReportError(err)
+	}
 
 	// A large pick also switches the session it was made in; other
 	// sessions keep their models.
@@ -3386,6 +3414,9 @@ func (m *UI) handleSelectModel(msg dialog.ActionSelectModel) tea.Cmd {
 		)
 		if catwalkModel := cfg.GetModel(msg.Model.Provider, msg.Model.Model); catwalkModel != nil && catwalkModel.Name != "" {
 			modelName = catwalkModel.Name
+		}
+		if effort := msg.Model.ReasoningEffort; effort != "" {
+			modelName += " (" + effort + ")"
 		}
 		modelMsg := fmt.Sprintf("%s model changed to %s%s", modelType, modelName, note)
 
@@ -6407,6 +6438,9 @@ func (m *UI) openCommandsDialog() tea.Cmd {
 		return util.ReportError(err)
 	}
 
+	if current, ok := m.currentModel(); ok {
+		commands.SetCurrentModel(current.ModelCfg)
+	}
 	commands.SetPendingPreview(m.pendingPreview)
 	commands.SetHasCheckpoint(m.session != nil && m.session.SummaryMessageID != "")
 
@@ -6422,7 +6456,11 @@ func (m *UI) openReasoningDialog() tea.Cmd {
 		return nil
 	}
 
-	reasoningDialog, err := dialog.NewReasoning(m.com)
+	current, ok := m.currentModel()
+	if !ok {
+		return util.ReportError(errors.New("model configuration not found"))
+	}
+	reasoningDialog, err := dialog.NewReasoning(m.com, dialog.ActionSelectModel{Model: current.ModelCfg})
 	if err != nil {
 		return util.ReportError(err)
 	}

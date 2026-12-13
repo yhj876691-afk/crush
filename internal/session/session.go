@@ -66,7 +66,6 @@ type Session struct {
 	// falling all the way back to the raw history.
 	PrevSummaryMessageID    string
 	PrevSummaryCutMessageID string
-	Cost                    float64
 	Todos                   []Todo
 	Channel                 string
 	CreatedAt               int64
@@ -83,7 +82,8 @@ type Service interface {
 	List(ctx context.Context) ([]Session, error)
 	Save(ctx context.Context, session Session) (Session, error)
 	SetChannel(ctx context.Context, sessionID, channel string) (Session, error)
-	UpdateTitleAndUsage(ctx context.Context, sessionID, title string, promptTokens, completionTokens int64, cost float64) error
+	// Retain legacy SQLite data while updating only title and token counts.
+	UpdateTitleAndUsage(ctx context.Context, sessionID, title string, promptTokens, completionTokens int64) error
 	Rename(ctx context.Context, id string, title string) error
 	Delete(ctx context.Context, id string) error
 	MCPDisabledServers(ctx context.Context) ([]string, error)
@@ -104,9 +104,8 @@ type service struct {
 	db *sql.DB
 	q  *db.Queries
 
-	// Estimated usage stays in memory so fetch-modify-save paths (e.g.,
-	// updating todos or parent-session cost) do not rebuild a session from
-	// SQLite and incorrectly clear the UI "~" marker.
+	// Estimated usage stays in memory so saving todos after fetching a
+	// session from SQLite preserves the UI "~" marker.
 	estimatedUsageMu sync.RWMutex
 	estimatedUsage   map[string]bool
 }
@@ -254,7 +253,6 @@ func (s *service) Save(ctx context.Context, session Session) (Session, error) {
 			String: session.PrevSummaryCutMessageID,
 			Valid:  session.PrevSummaryCutMessageID != "",
 		},
-		Cost: session.Cost,
 		Todos: sql.NullString{
 			String: todosJSON,
 			Valid:  todosJSON != "",
@@ -290,13 +288,12 @@ func (s *service) SetChannel(ctx context.Context, sessionID, channel string) (Se
 
 // UpdateTitleAndUsage updates only the title and usage fields atomically.
 // This is safer than fetching, modifying, and saving the entire session.
-func (s *service) UpdateTitleAndUsage(ctx context.Context, sessionID, title string, promptTokens, completionTokens int64, cost float64) error {
+func (s *service) UpdateTitleAndUsage(ctx context.Context, sessionID, title string, promptTokens, completionTokens int64) error {
 	if err := s.q.UpdateSessionTitleAndUsage(ctx, db.UpdateSessionTitleAndUsageParams{
 		ID:               sessionID,
 		Title:            title,
 		PromptTokens:     promptTokens,
 		CompletionTokens: completionTokens,
-		Cost:             cost,
 	}); err != nil {
 		return err
 	}
@@ -381,7 +378,6 @@ func (s *service) fromDBItem(item db.Session) Session {
 		SummaryCutMessageID:     item.SummaryCutMessageID.String,
 		PrevSummaryMessageID:    item.PrevSummaryMessageID.String,
 		PrevSummaryCutMessageID: item.PrevSummaryCutMessageID.String,
-		Cost:                    item.Cost,
 		Todos:                   todos,
 		Channel:                 item.Channel.String,
 		CreatedAt:               item.CreatedAt,

@@ -29,6 +29,7 @@ type Reasoning struct {
 	help  help.Model
 	list  *list.FilterableList
 	input textinput.Model
+	pick  ActionSelectModel
 
 	keyMap struct {
 		Select   key.Binding
@@ -53,9 +54,9 @@ var (
 	_ ListItem = (*ReasoningItem)(nil)
 )
 
-// NewReasoning creates a new reasoning effort dialog.
-func NewReasoning(com *common.Common) (*Reasoning, error) {
-	r := &Reasoning{com: com}
+// NewReasoning chooses an effort for a pending pick or the active model.
+func NewReasoning(com *common.Common, pick ActionSelectModel) (*Reasoning, error) {
+	r := &Reasoning{com: com, pick: pick}
 
 	help := help.New()
 	help.Styles = com.Styles.DialogHelpStyles()
@@ -84,6 +85,9 @@ func NewReasoning(com *common.Common) (*Reasoning, error) {
 	)
 	r.keyMap.UpDown = upDownKey("choose")
 	r.keyMap.Close = CloseKey
+	if pick.ModelType != "" {
+		r.keyMap.Close = backKey
+	}
 
 	if err := r.setReasoningItems(); err != nil {
 		return nil, err
@@ -131,7 +135,7 @@ func (r *Reasoning) HandleMsg(msg tea.Msg) Action {
 			if !ok {
 				break
 			}
-			return ActionSelectReasoningEffort{Effort: reasoningItem.effort}
+			return ActionSelectReasoningEffort{Effort: reasoningItem.effort, Pick: r.pick}
 		default:
 			prevValue := r.input.Value()
 			var cmd tea.Cmd
@@ -203,26 +207,22 @@ func (r *Reasoning) FullHelp() [][]key.Binding {
 
 func (r *Reasoning) setReasoningItems() error {
 	cfg := r.com.Config()
-	agentCfg, ok := cfg.Agents[config.AgentCoder]
-	if !ok {
-		return errors.New("agent configuration not found")
+	if cfg == nil || cfg.Providers == nil {
+		return errors.New("configuration not found")
 	}
 
-	selectedModel := cfg.Models[agentCfg.Model]
-	model := cfg.GetModelByType(agentCfg.Model)
+	sel := r.pick.Model
+	model := cfg.GetModel(sel.Provider, sel.Model)
 	if model == nil {
 		return errors.New("model configuration not found")
 	}
 
-	levels := model.Reasoning.EffortLevels
+	levels := config.ReasoningLevels(*model)
 	if len(levels) == 0 {
 		return errors.New("no reasoning levels available")
 	}
 
-	currentEffort := selectedModel.ReasoningEffort
-	if currentEffort == "" {
-		currentEffort = model.Reasoning.DefaultEffortLevel
-	}
+	currentEffort := config.EffectiveReasoningEffort(*model, sel.ReasoningEffort)
 
 	items := make([]list.FilterableItem, 0, len(levels))
 	selectedIndex := 0
@@ -236,7 +236,7 @@ func (r *Reasoning) setReasoningItems() error {
 			t:         r.com.Styles,
 		}
 		items = append(items, item)
-		if level.Value == currentEffort {
+		if level.Value == cmp.Or(currentEffort, "medium") {
 			selectedIndex = i
 		}
 	}

@@ -275,7 +275,7 @@ type Styles struct {
 		WorkingDir   lipgloss.Style // Working directory path (PrettyPath)
 	}
 
-	// ModelInfo (model name, provider, reasoning, token/cost summary)
+	// ModelInfo (model name, provider, reasoning, token summary)
 	ModelInfo struct {
 		Icon                 lipgloss.Style // Model icon (◇)
 		Name                 lipgloss.Style // Model name text
@@ -285,7 +285,6 @@ type Styles struct {
 		TokenCount           lipgloss.Style // "(42K)" token count
 		TokenPercentage      lipgloss.Style // "42%" percent of context window
 		EstimatedUsagePrefix lipgloss.Style // "~" prefix for estimated usage
-		Cost                 lipgloss.Style // "$0.42" cost readout
 	}
 
 	// Resource styles the LSP/MCP/skills sidebar lists: their heading,

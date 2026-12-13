@@ -19,10 +19,6 @@ var schemaCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		reflector := new(jsonschema.Reflector)
 		schema := reflector.Reflect(&config.Config{})
-		// A local model can be declared with just its API identifier.
-		if model := schema.Definitions["Model"]; model != nil {
-			model.Required = []string{"id"}
-		}
 		setProviderTypeEnum(schema)
 		bts, err := json.MarshalIndent(schema, "", "  ")
 		if err != nil {

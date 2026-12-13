@@ -70,8 +70,7 @@ const getRecentActivity = `-- name: GetRecentActivity :many
 SELECT
     date(created_at, 'unixepoch') as day,
     COUNT(*) as session_count,
-    SUM(prompt_tokens + completion_tokens) as total_tokens,
-    SUM(cost) as cost
+    SUM(prompt_tokens + completion_tokens) as total_tokens
 FROM sessions
 WHERE parent_session_id IS NULL
   AND created_at >= strftime('%s', 'now', '-30 days')
@@ -83,7 +82,6 @@ type GetRecentActivityRow struct {
 	Day          interface{}     `json:"day"`
 	SessionCount int64           `json:"session_count"`
 	TotalTokens  sql.NullFloat64 `json:"total_tokens"`
-	Cost         sql.NullFloat64 `json:"cost"`
 }
 
 func (q *Queries) GetRecentActivity(ctx context.Context) ([]GetRecentActivityRow, error) {
@@ -95,12 +93,7 @@ func (q *Queries) GetRecentActivity(ctx context.Context) ([]GetRecentActivityRow
 	items := []GetRecentActivityRow{}
 	for rows.Next() {
 		var i GetRecentActivityRow
-		if err := rows.Scan(
-			&i.Day,
-			&i.SessionCount,
-			&i.TotalTokens,
-			&i.Cost,
-		); err != nil {
+		if err := rows.Scan(&i.Day, &i.SessionCount, &i.TotalTokens); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -158,7 +151,6 @@ SELECT
     COUNT(*) as total_sessions,
     COALESCE(SUM(prompt_tokens), 0) as total_prompt_tokens,
     COALESCE(SUM(completion_tokens), 0) as total_completion_tokens,
-    COALESCE(SUM(cost), 0) as total_cost,
     COALESCE(SUM(message_count), 0) as total_messages,
     COALESCE(AVG(prompt_tokens + completion_tokens), 0) as avg_tokens_per_session,
     COALESCE(AVG(message_count), 0) as avg_messages_per_session
@@ -170,7 +162,6 @@ type GetTotalStatsRow struct {
 	TotalSessions         int64       `json:"total_sessions"`
 	TotalPromptTokens     interface{} `json:"total_prompt_tokens"`
 	TotalCompletionTokens interface{} `json:"total_completion_tokens"`
-	TotalCost             interface{} `json:"total_cost"`
 	TotalMessages         interface{} `json:"total_messages"`
 	AvgTokensPerSession   interface{} `json:"avg_tokens_per_session"`
 	AvgMessagesPerSession interface{} `json:"avg_messages_per_session"`
@@ -183,7 +174,6 @@ func (q *Queries) GetTotalStats(ctx context.Context) (GetTotalStatsRow, error) {
 		&i.TotalSessions,
 		&i.TotalPromptTokens,
 		&i.TotalCompletionTokens,
-		&i.TotalCost,
 		&i.TotalMessages,
 		&i.AvgTokensPerSession,
 		&i.AvgMessagesPerSession,
@@ -196,7 +186,6 @@ SELECT
     date(created_at, 'unixepoch') as day,
     SUM(prompt_tokens) as prompt_tokens,
     SUM(completion_tokens) as completion_tokens,
-    SUM(cost) as cost,
     COUNT(*) as session_count
 FROM sessions
 WHERE parent_session_id IS NULL
@@ -208,7 +197,6 @@ type GetUsageByDayRow struct {
 	Day              interface{}     `json:"day"`
 	PromptTokens     sql.NullFloat64 `json:"prompt_tokens"`
 	CompletionTokens sql.NullFloat64 `json:"completion_tokens"`
-	Cost             sql.NullFloat64 `json:"cost"`
 	SessionCount     int64           `json:"session_count"`
 }
 
@@ -225,7 +213,6 @@ func (q *Queries) GetUsageByDay(ctx context.Context) ([]GetUsageByDayRow, error)
 			&i.Day,
 			&i.PromptTokens,
 			&i.CompletionTokens,
-			&i.Cost,
 			&i.SessionCount,
 		); err != nil {
 			return nil, err

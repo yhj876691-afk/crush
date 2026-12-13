@@ -59,8 +59,8 @@ type Message struct {
 	IsSummaryMessage        int64           `json:"is_summary_message"`
 	PrismModelID            sql.NullString  `json:"prism_model_id"`
 	PrismModelName          sql.NullString  `json:"prism_model_name"`
-	PrismHypercreditSavings sql.NullFloat64 `json:"prism_hypercredit_savings"`
-	PrismDollarSavings      sql.NullFloat64 `json:"prism_dollar_savings"`
+	PrismHypercreditSavings sql.NullFloat64 `json:"-"`
+	PrismDollarSavings      sql.NullFloat64 `json:"-"`
 	ModelName               sql.NullString  `json:"model_name"`
 	PrismModelEffortID      sql.NullString  `json:"prism_model_effort_id"`
 	PrismModelEffortName    sql.NullString  `json:"prism_model_effort_name"`
@@ -79,7 +79,7 @@ type Session struct {
 	MessageCount            int64          `json:"message_count"`
 	PromptTokens            int64          `json:"prompt_tokens"`
 	CompletionTokens        int64          `json:"completion_tokens"`
-	Cost                    float64        `json:"cost"`
+	Cost                    float64        `json:"-"`
 	UpdatedAt               int64          `json:"updated_at"`
 	CreatedAt               int64          `json:"created_at"`
 	SummaryMessageID        sql.NullString `json:"summary_message_id"`
